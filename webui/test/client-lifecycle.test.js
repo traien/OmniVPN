@@ -13,7 +13,7 @@ test('client removal revokes and deletes the IKEv2 certificate', () => {
 test('generated connection material includes required passwords and forwarding', () => {
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const protocols = fs.readFileSync(path.join(__dirname, '..', 'protocols.js'), 'utf8');
-  assert.equal((server.match(/\. \/etc\/ipsec\.d\/\.vpnconfig/g) || []).length, 2);
+  assert.equal((server.match(/\. \/etc\/ipsec\.d\/\.vpnconfig/g) || []).length, 3);
   assert.doesNotMatch(server, /\. \/etc\/ipsec\.d\/ikev2\.conf/);
   assert.match(server, /certutil\.exe -f -p \$p12Password -importpfx \$p12Path NoExport/);
   assert.match(server, /if \(\$LASTEXITCODE -ne 0\) \{ throw 'Windows could not import the P12 certificate\.'/);

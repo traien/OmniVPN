@@ -8,6 +8,7 @@ const { ZipArchive } = require('archiver');
 const db = require('./db');
 const adblock = require('./adblock');
 const protocols = require('./protocols');
+const { prepareAppleProfile } = require('./apple-profile');
 const { VPN_CONTAINER, restartContainer, runDockerExec, runFile } = require('./command');
 const { getSystemMetrics } = require('./system-metrics');
 const { createEncryptedArchive, decryptArchive, validateAndExtract } = require('./backup');
@@ -705,6 +706,11 @@ app.get('/api/users/:username/download/:type', authMiddleware, async (req, res) 
     if (type === 'mobileconfig') {
       const filePath = `${tmpExport}/${username}.mobileconfig`;
       if (!fs.existsSync(filePath)) throw new Error('File not found');
+      const passwordResult = await runDockerExec(['sh', '-c', 'set -e; . /etc/ipsec.d/.vpnconfig; printf %s "$IKEV2_CONFIG_PASSWORD"']);
+      if (!passwordResult.success) throw new Error('Apple certificate import password is unavailable');
+      const profile = prepareAppleProfile(fs.readFileSync(filePath, 'utf8'), passwordResult.output);
+      fs.writeFileSync(filePath, profile, { mode: 0o600 });
+      res.setHeader('Cache-Control', 'no-store');
       return res.download(filePath, `${username}.mobileconfig`, () => fs.rmSync(tmpExport, { recursive: true, force: true }));
     }
 

@@ -33,6 +33,8 @@ Long random credentials are recommended but not enforced for personal deployment
 
 IKEv2 profile passwords are optional. Set `VPN_PROTECT_CONFIG=yes` to enable them; the generated Windows installer automatically includes the configured import password.
 
+The password shown when creating a client is its L2TP login password, not its certificate import password. Apple `.mobileconfig` downloads embed the certificate import password so macOS/iOS can install the identity without asking for it. Download a fresh profile after this fix; previously downloaded profiles are unchanged. Treat downloaded profiles as credentials: they contain the client identity and its import password.
+
 Open the dashboard locally or through your chosen reverse proxy. Use `docker compose logs -f vpn-webui` for startup diagnostics.
 
 All stack services use fixed addresses on `vpn-net`: IPsec `.2`, WebUI/DNS `.3`, WireGuard `.4`, Xray `.5`, and Caddy `.6` within `172.20.0.0/16`. Keep these addresses unique. A dynamically addressed container can otherwise take the IPsec address during reboot and prevent VPN startup with `Address already in use`.
