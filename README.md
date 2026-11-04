@@ -35,6 +35,10 @@ IKEv2 profile passwords are optional. Set `VPN_PROTECT_CONFIG=yes` to enable the
 
 Open the dashboard locally or through your chosen reverse proxy. Use `docker compose logs -f vpn-webui` for startup diagnostics.
 
+All stack services use fixed addresses on `vpn-net`: IPsec `.2`, WebUI/DNS `.3`, WireGuard `.4`, Xray `.5`, and Caddy `.6` within `172.20.0.0/16`. Keep these addresses unique. A dynamically addressed container can otherwise take the IPsec address during reboot and prevent VPN startup with `Address already in use`.
+
+If this happens on an older deployment, apply the updated Compose file, recreate only Caddy with `docker compose up -d --no-deps --force-recreate caddy`, then start IPsec with `docker compose up -d --no-deps ipsec-vpn`. Existing client certificates, keys, and profiles remain in the persistent volumes; do not delete volumes or recreate clients.
+
 ## Privacy controls
 
 DNS history and external GeoIP lookup are opt-in:

@@ -86,7 +86,8 @@ services:
       - caddy-data:/data
       - caddy-config:/config
     networks:
-      - vpn-net
+      vpn-net:
+        ipv4_address: 172.20.0.6
     depends_on:
       vpn-webui:
         condition: service_healthy
