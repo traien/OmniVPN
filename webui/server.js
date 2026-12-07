@@ -706,7 +706,10 @@ app.get('/api/users/:username/download/:type', authMiddleware, async (req, res) 
     if (type === 'mobileconfig') {
       const filePath = `${tmpExport}/${username}.mobileconfig`;
       if (!fs.existsSync(filePath)) throw new Error('File not found');
-      const passwordResult = await runDockerExec(['sh', '-c', 'set -e; . /etc/ipsec.d/.vpnconfig; printf %s "$IKEV2_CONFIG_PASSWORD"']);
+      const passwordResult = await runDockerExec([
+        'sh', '-c',
+        'set -e; if [ -e /etc/ipsec.d/.vpnconfig ]; then . /etc/ipsec.d/.vpnconfig; fi; printf %s "${IKEV2_CONFIG_PASSWORD:-}"'
+      ]);
       if (!passwordResult.success) throw new Error('Apple certificate import password is unavailable');
       const profile = prepareAppleProfile(fs.readFileSync(filePath, 'utf8'), passwordResult.output);
       fs.writeFileSync(filePath, profile, { mode: 0o600 });

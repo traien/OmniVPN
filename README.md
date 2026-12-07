@@ -33,7 +33,7 @@ Long random credentials are recommended but not enforced for personal deployment
 
 IKEv2 profile passwords are optional. Set `VPN_PROTECT_CONFIG=yes` to enable them; the generated Windows installer automatically includes the configured import password.
 
-The password shown when creating a client is its L2TP login password, not its certificate import password. Apple `.mobileconfig` downloads embed the certificate import password so macOS/iOS can install the identity without asking for it. Download a fresh profile after this fix; previously downloaded profiles are unchanged. Treat downloaded profiles as credentials: they contain the client identity and its import password.
+The password shown when creating a client is its L2TP login password, not its certificate import password. Apple `.mobileconfig` downloads embed the configured certificate import password or retain the per-profile password already bundled by IPsec when protection is disabled. Download a fresh profile after this fix; previously downloaded profiles are unchanged. Treat downloaded profiles as credentials: they contain the client identity and its import password.
 
 Open the dashboard locally or through your chosen reverse proxy. Use `docker compose logs -f vpn-webui` for startup diagnostics.
 

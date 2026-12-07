@@ -11,6 +11,7 @@ function prepareAppleProfile(xml, password) {
       if (!/<key>Password<\/key>\s*<string>[\s\S]*?<\/string>/.test(payload)) {
         throw new Error('Unsupported Apple certificate password field');
       }
+      if (!password) return payload;
       return payload.replace(/<key>Password<\/key>\s*<string>[\s\S]*?<\/string>/, () => passwordEntry);
     }
     return payload.replace('</dict>', `${passwordEntry}\n</dict>`);

@@ -19,6 +19,11 @@ test('Apple certificate replaces stale passwords and supports unprotected certif
   assert.ok(prepareAppleProfile(wrap(certificate), '').includes('<string></string>'));
 });
 
+test('Apple certificate retains its bundled password when no shared password is configured', () => {
+  const xml = wrap(`${certificate}<key>Password</key><string>bundled</string>`);
+  assert.equal(prepareAppleProfile(xml, ''), xml);
+});
+
 test('unsupported Apple profiles fail instead of downloading a misleading certificate password', () => {
   assert.throws(() => prepareAppleProfile('<plist><dict></dict></plist>', 'secret'));
   assert.throws(() => prepareAppleProfile(wrap(`${certificate}<key>Password</key><data>bad</data>`), 'secret'));
