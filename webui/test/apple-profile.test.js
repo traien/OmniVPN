@@ -28,3 +28,15 @@ test('unsupported Apple profiles fail instead of downloading a misleading certif
   assert.throws(() => prepareAppleProfile('<plist><dict></dict></plist>', 'secret'));
   assert.throws(() => prepareAppleProfile(wrap(`${certificate}<key>Password</key><data>bad</data>`), 'secret'));
 });
+
+test('Apple certificate can be replaced with a freshly exported identity and its password', () => {
+  const xml = wrap(`<key>Password</key><string>unknown</string>${certificate}`);
+  const p12 = 'A'.repeat(60) + '==';
+  const result = prepareAppleProfile(xml, 'fresh-pass', p12);
+  assert.ok(result.includes(`<data>\n${'A'.repeat(52)}\n${'A'.repeat(8)}==\n</data>`));
+  assert.ok(!result.includes('UNCHANGED'));
+  assert.ok(result.includes('<key>Password</key>\n<string>fresh-pass</string>'));
+  assert.ok(!result.includes('<string>unknown</string>'));
+  assert.throws(() => prepareAppleProfile(xml, '', p12));
+  assert.throws(() => prepareAppleProfile(xml, 'pass', 'not base64!'));
+});

@@ -63,9 +63,50 @@ class EncryptTransform extends Transform {
   }
 }
 
+// The dashboard runs without CAP_FOWNER, and copyfile() fails with EPERM on files
+// another user owns (WireGuard's files belong to the linuxserver "abc" user).
+// Copying the bytes needs only read and write access, which DAC_OVERRIDE grants.
+function copyFileContents(source, destination) {
+  fs.writeFileSync(destination, fs.readFileSync(source), { mode: 0o600 });
+}
+
+// Copies regular files and directories under source into destination. Links and
+// special files are skipped, as restore would reject them.
+function copyTree(source, destination) {
+  fs.mkdirSync(destination, { recursive: true, mode: 0o700 });
+  for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
+    const from = path.join(source, entry.name);
+    const to = path.join(destination, entry.name);
+    if (entry.isDirectory()) copyTree(from, to);
+    else if (entry.isFile()) copyFileContents(from, to);
+  }
+}
+
+// Restore accepts only regular files and directories, so links, sockets and pipes
+// that VPN containers leave in their config folders are dropped before archiving.
+// Returns the removed paths, relative to sourceDir.
+function pruneUnsupportedEntries(sourceDir) {
+  const removed = [];
+  const walk = (dir) => {
+    for (const name of fs.readdirSync(dir)) {
+      const fullPath = path.join(dir, name);
+      const stat = fs.lstatSync(fullPath);
+      if (stat.isDirectory()) walk(fullPath);
+      else if (!stat.isFile()) {
+        fs.rmSync(fullPath, { force: true });
+        removed.push(path.relative(sourceDir, fullPath));
+      }
+    }
+  };
+  walk(sourceDir);
+  return removed;
+}
+
 async function createEncryptedArchive(sourceDir, encryptedPath) {
   const passphrase = getPassphrase();
   const tarPath = `${encryptedPath}.tar.gz`;
+  const skipped = pruneUnsupportedEntries(sourceDir);
+  if (skipped.length) console.warn('[Backup] Skipped links and special files:', skipped.join(', '));
   await createTar(sourceDir, tarPath);
   try {
     const salt = crypto.randomBytes(SALT_BYTES);
@@ -154,4 +195,4 @@ async function validateAndExtract(tarPath, extractDir) {
   await tar.x({ file: tarPath, cwd: extractDir, preservePaths: false, strict: true });
 }
 
-module.exports = { createEncryptedArchive, decryptArchive, validateAndExtract };
+module.exports = { copyFileContents, copyTree, createEncryptedArchive, decryptArchive, pruneUnsupportedEntries, validateAndExtract };

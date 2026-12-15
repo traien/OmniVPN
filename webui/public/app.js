@@ -4,7 +4,7 @@
 
 let serverState = {
   activeTab: 'overview',
-  serverIp: '37.27.11.96',
+  serverIp: '',
   psk: '',
   pskVisible: false,
   users: [],
@@ -93,7 +93,6 @@ async function fetchDashboardData() {
     const usersData = await usersRes.json();
 
     serverState.serverIp = statusData.serverIp;
-    serverState.psk = statusData.psk;
     serverState.rawTelemetry = statusData.ipsecDetails;
     serverState.devices = statusData.devices || [];
     serverState.bandwidth = statusData.bandwidth || { current: {}, history: [] };
@@ -147,15 +146,36 @@ function renderHeaderStats(data) {
   document.getElementById('card-tunnels').textContent = `${data.activeConnections} Active`;
   document.getElementById('card-load').textContent = `${data.loadAverage} / ${data.memoryUsagePercent}%`;
 
-  if (serverState.pskVisible) {
-    document.getElementById('card-psk').textContent = data.psk;
+  document.getElementById('footer-ip').textContent = data.serverIp;
+}
+
+// The PSK is not part of /api/status; it is fetched only when the admin asks for it.
+async function loadPSK() {
+  if (serverState.psk) return serverState.psk;
+  const res = await fetch('/api/secrets/ipsec-psk');
+  if (!res.ok) throw new Error('The IPsec pre-shared key could not be loaded.');
+  serverState.psk = (await res.json()).psk || '';
+  return serverState.psk;
+}
+
+async function togglePSK() {
+  const pskEl = document.getElementById('card-psk');
+  try {
+    serverState.pskVisible = !serverState.pskVisible;
+    pskEl.textContent = serverState.pskVisible ? await loadPSK() : '••••••••••••';
+  } catch (error) {
+    serverState.pskVisible = false;
+    showToast(error.message, 'error');
   }
 }
 
-function togglePSK() {
-  serverState.pskVisible = !serverState.pskVisible;
-  const pskEl = document.getElementById('card-psk');
-  pskEl.textContent = serverState.pskVisible ? serverState.psk : '••••••••••••';
+async function copyPSK() {
+  try {
+    await copyText(await loadPSK());
+    showToast('IPsec pre-shared key copied.', 'success');
+  } catch (error) {
+    showToast(error.message || 'Copy failed.', 'error');
+  }
 }
 
 // -----------------------------------------------------------------------------
@@ -205,6 +225,12 @@ function renderBandwidthChart(bw) {
   document.getElementById('bw-tx-area').setAttribute('points', txArea);
 }
 
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[char]);
+}
+
 function renderConnectedDevices(devices) {
   const tbody = document.getElementById('devices-tbody');
   const emptyEl = document.getElementById('devices-empty');
@@ -227,17 +253,17 @@ function renderConnectedDevices(devices) {
       <tr class="hover:bg-[#181d26]/60 transition-colors">
         <td class="py-3 font-semibold text-white flex items-center gap-2">
           <span class="w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_6px_#10b981]"></span>
-          <span>${device.username}</span>
+          <span>${escapeHtml(device.username)}</span>
         </td>
         <td class="py-3 text-slate-300">
-          <span class="text-sm mr-1">${geo.flag}</span>
-          <span class="text-slate-300 font-sans text-xs">${locStr}</span>
+          <span class="text-sm mr-1">${escapeHtml(geo.flag)}</span>
+          <span class="text-slate-300 font-sans text-xs">${escapeHtml(locStr)}</span>
         </td>
         <td class="py-3 text-slate-300">
-          <span class="badge badge-emerald font-sans">${device.protocol}</span>
+          <span class="badge badge-emerald font-sans">${escapeHtml(device.protocol)}</span>
         </td>
-        <td class="py-3 text-slate-400 font-mono text-[11px]">${device.remoteIp}</td>
-        <td class="py-3 text-blue-400 font-semibold font-mono">${device.virtualIp}</td>
+        <td class="py-3 text-slate-400 font-mono text-[11px]">${escapeHtml(device.remoteIp)}</td>
+        <td class="py-3 text-blue-400 font-semibold font-mono">${escapeHtml(device.virtualIp)}</td>
         <td class="py-3 text-slate-300 font-mono text-[11px]">↓ ${device.inBytesFormatted} / ↑ ${device.outBytesFormatted}</td>
         <td class="py-3 text-slate-400 font-mono text-[11px]">${device.duration}</td>
         <td class="py-3 text-right">
@@ -288,7 +314,7 @@ function renderUsersList(users) {
             </div>
           </div>
 
-          <button onclick="deleteUser('${user.name}')" class="text-slate-500 hover:text-rose-400 p-1.5 transition-colors rounded hover:bg-[#1f2532]" title="Revoke Client">
+          <button onclick="deleteUser('${user.name}')" class="text-slate-500 hover:text-rose-400 p-1.5 transition-colors rounded hover:bg-[#1f2532]" title="Delete client: revokes its certificate and keys, so its devices stop connecting">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
           </button>
         </div>
@@ -296,7 +322,7 @@ function renderUsersList(users) {
         <!-- Per-Client AdBlock Switch -->
         <div class="mt-3 pt-2.5 border-t border-[#242b38]/60 flex items-center justify-between">
           <div class="flex items-center gap-1.5 text-xs text-slate-300">
-            <span>🛡️ Ad & Malware Block</span>
+            <span title="When on, the VPN's DNS refuses known ad, tracker and malware domains for this client.">🛡️ Ad & Malware Block</span>
             ${user.adblockEnabled ? '<span class="text-[10px] text-emerald-400 font-bold font-mono">ON</span>' : '<span class="text-[10px] text-slate-500 font-mono">OFF</span>'}
           </div>
           <label class="toggle-switch">
@@ -501,14 +527,12 @@ async function clearAllLogs() {
 // -----------------------------------------------------------------------------
 function openAddUserModal() {
   document.getElementById('new-username').value = '';
-  document.getElementById('new-password').value = '';
   document.getElementById('modal-add-user').classList.add('active');
 }
 
 async function handleCreateUser(e) {
   e.preventDefault();
   const username = document.getElementById('new-username').value.trim();
-  const password = document.getElementById('new-password').value.trim();
   const submitBtn = document.getElementById('btn-create-submit');
 
   if (!username) return;
@@ -523,17 +547,14 @@ async function handleCreateUser(e) {
     const res = await fetch('/api/users', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password })
+      body: JSON.stringify({ username })
     });
     const data = await res.json();
     if (data.success) {
       closeModal('modal-add-user');
       showToast(`Client '${username}' created successfully!`, 'success');
-      if (!password && data.user && data.user.password) {
-        window.prompt('Copy the generated L2TP password:', data.user.password);
-      }
       await fetchDashboardData();
-      openGuideModal(username);
+      openGuideModal(username, { l2tpPassword: data.user && data.user.password });
     } else {
       showToast(data.error || 'Failed to create user', 'error');
     }
@@ -625,7 +646,7 @@ async function downloadClientArtifact(username, type, button) {
   }
 }
 
-async function openGuideModal(username) {
+async function openGuideModal(username, { l2tpPassword = '' } = {}) {
   const user = serverState.users.find((item) => item.name === username);
   if (!user) {
     showToast('Client details are still loading. Try again.', 'error');
@@ -633,9 +654,12 @@ async function openGuideModal(username) {
   }
 
   document.getElementById('guide-username').textContent = username;
+  document.getElementById('guide-l2tp-password').textContent = l2tpPassword;
+  document.getElementById('guide-l2tp').classList.toggle('hidden', !l2tpPassword);
   const downloads = [
     ['guide-btn-win-zip', 'windows-zip'],
     ['guide-btn-apple', 'mobileconfig'],
+    ['guide-btn-ios', 'mobileconfig'],
     ['guide-btn-android', 'sswan'],
     ['guide-btn-wireguard', 'wireguard'],
     ['guide-btn-p12', 'p12']
@@ -651,11 +675,12 @@ async function openGuideModal(username) {
       const body = await response.json().catch(() => ({}));
       throw new Error(body.error || 'Connection configuration could not be loaded.');
     }
-    const { wgConfig = '', ssUri = '', androidCertificatePassword = '' } = await response.json();
+    const { wgConfig = '', ssUri = '', vlessUri = '', androidCertificatePassword = '' } = await response.json();
     document.getElementById('guide-android-password').textContent = androidCertificatePassword;
     renderConnectionConfig('guide-wireguard', 'guide-wg-config', 'guide-wg-qrcode', wgConfig);
     renderConnectionConfig('guide-shadowsocks', 'guide-ss-config', 'guide-ss-qrcode', ssUri);
-    document.getElementById('guide-modern-protocols').classList.toggle('hidden', !wgConfig && !ssUri);
+    renderConnectionConfig('guide-reality', 'guide-reality-config', 'guide-reality-qrcode', vlessUri);
+    document.getElementById('guide-modern-protocols').classList.toggle('hidden', !wgConfig && !ssUri && !vlessUri);
     document.getElementById('modal-guide').classList.add('active');
   } catch (error) {
     showToast(error.message, 'error');
@@ -732,32 +757,98 @@ async function importBackup() {
   }
 }
 
+function openModal(modalId) {
+  document.getElementById(modalId).classList.add('active');
+}
+
 function closeModal(modalId) {
   document.getElementById(modalId).classList.remove('active');
 }
 
-function copyElementText(elementId) {
-  const text = document.getElementById(elementId).textContent;
-  navigator.clipboard.writeText(text);
-  showToast('Copied to clipboard!', 'success');
+// Esc closes the dialog on top. Dialogs share one stacking level, so the one
+// opened last (latest in the DOM among the active ones) is closed first.
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || event.defaultPrevented) return;
+  const open = [...document.querySelectorAll('.modal-backdrop.active')];
+  if (!open.length) return;
+  event.preventDefault();
+  open[open.length - 1].classList.remove('active');
+});
+
+// Clicking the dimmed area outside a dialog closes it too.
+document.addEventListener('mousedown', (event) => {
+  if (event.target.classList?.contains('modal-backdrop')) event.target.classList.remove('active');
+});
+
+// navigator.clipboard exists only on HTTPS and localhost; plain-HTTP dashboards
+// fall back to a temporary selection.
+async function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Fall through to the selection-based copy.
+    }
+  }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.opacity = '0';
+  document.body.appendChild(area);
+  area.select();
+  const copied = document.execCommand('copy');
+  area.remove();
+  if (!copied) throw new Error('Copy failed.');
+}
+
+async function copyElementText(elementId, button) {
+  const text = document.getElementById(elementId).textContent.trim();
+  try {
+    await copyText(text);
+  } catch {
+    showToast('Copy failed. Select the text and copy it manually.', 'error');
+    return;
+  }
+  if (button) {
+    const label = button.dataset.label || button.textContent;
+    button.dataset.label = label;
+    button.textContent = 'Copied ✓';
+    button.classList.add('is-copied');
+    setTimeout(() => {
+      button.textContent = label;
+      button.classList.remove('is-copied');
+    }, 1600);
+  }
+  showToast('Copied to clipboard.', 'success');
 }
 
 function showToast(message, type = 'info') {
   const container = document.getElementById('toast-container');
   const toast = document.createElement('div');
-  toast.className = 'toast';
+  toast.className = `toast toast-${type}`;
+  toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
 
-  let icon = 'ℹ️';
-  if (type === 'success') icon = '✅';
-  if (type === 'error') icon = '⚠️';
-
-  toast.innerHTML = `<span>${icon}</span><span>${message}</span>`;
+  const icon = document.createElement('span');
+  icon.className = 'toast-icon';
+  icon.textContent = type === 'success' ? '✓' : type === 'error' ? '!' : 'i';
+  const text = document.createElement('span');
+  text.className = 'toast-message';
+  text.textContent = message;
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'toast-close';
+  close.setAttribute('aria-label', 'Dismiss notification');
+  close.textContent = '×';
+  toast.append(icon, text, close);
   container.appendChild(toast);
 
-  setTimeout(() => {
-    toast.style.opacity = '0';
-    toast.style.transform = 'translateX(20px)';
-    toast.style.transition = 'all 0.2s ease';
+  const dismiss = () => {
+    toast.classList.add('is-leaving');
     setTimeout(() => toast.remove(), 200);
-  }, 3000);
+  };
+  close.addEventListener('click', dismiss);
+  // Errors stay longer so they are not missed.
+  setTimeout(dismiss, type === 'error' ? 9000 : 4500);
 }

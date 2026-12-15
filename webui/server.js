@@ -9,9 +9,10 @@ const db = require('./db');
 const adblock = require('./adblock');
 const protocols = require('./protocols');
 const { prepareAppleProfile } = require('./apple-profile');
+const { createExportPassword, exportClientP12 } = require('./ikev2-export');
 const { VPN_CONTAINER, restartContainer, runDockerExec, runFile } = require('./command');
 const { getSystemMetrics } = require('./system-metrics');
-const { createEncryptedArchive, decryptArchive, validateAndExtract } = require('./backup');
+const { copyFileContents, copyTree, createEncryptedArchive, decryptArchive, validateAndExtract } = require('./backup');
 const {
   authMiddleware,
   clearSessionCookie,
@@ -32,6 +33,14 @@ const PORT = process.env.WEBUI_PORT || 8080;
 const SERVER_IP = process.env.VPN_PUBLIC_IP || '';
 const VPN_PSK = process.env.VPN_IPSEC_PSK || '';
 const ANDROID_CERTIFICATE_PASSWORD = 'omnivpn';
+// Public UDP port clients dial for WireGuard. Compose maps it to the container's 51820.
+const WG_PUBLIC_PORT = /^\d{1,5}$/.test(process.env.WG_PORT || '') && Number(process.env.WG_PORT) <= 65535
+  ? Number(process.env.WG_PORT)
+  : 51820;
+// Public TCP port for VLESS + REALITY. Compose maps it to Xray's container port 8443.
+const REALITY_PUBLIC_PORT = /^\d{1,5}$/.test(process.env.REALITY_PORT || '') && Number(process.env.REALITY_PORT) <= 65535
+  ? Number(process.env.REALITY_PORT)
+  : 8443;
 
 if (!SERVER_IP || !VPN_PSK) {
   throw new Error('VPN_PUBLIC_IP and VPN_IPSEC_PSK are required. Refusing to start with embedded defaults.');
@@ -73,14 +82,7 @@ function sendServerError(res, err, message = 'The operation could not be complet
 
 function copyDirectoryContents(source, destination) {
   if (!fs.existsSync(source)) return;
-  fs.mkdirSync(destination, { recursive: true, mode: 0o700 });
-  for (const entry of fs.readdirSync(source)) {
-    fs.cpSync(path.join(source, entry), path.join(destination, entry), {
-      recursive: true,
-      force: true,
-      preserveTimestamps: true
-    });
-  }
+  copyTree(source, destination);
 }
 
 // -----------------------------------------------------------------------------
@@ -531,7 +533,10 @@ app.get('/api/users', authMiddleware, async (req, res) => {
       }
     }
 
-    res.json({ users: Array.from(clientMap.values()), serverIp: process.env.VPN_PUBLIC_IP || '127.0.0.1' });
+    // Names reach inline handlers in the dashboard; drop anything a restored backup could have smuggled in.
+    const users = Array.from(clientMap.values()).filter((user) => /^[a-zA-Z0-9_-]{1,64}$/.test(user.name));
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ users, serverIp: process.env.VPN_PUBLIC_IP || '127.0.0.1' });
   } catch (err) {
     sendServerError(res, err, 'The client list is temporarily unavailable.');
   }
@@ -543,11 +548,24 @@ function buildClientConnectionConfigs(username) {
 
   const serverWgPub = protocols.getServerWgPub();
   const wgConfig = user.wgPriv && user.wgIp && serverWgPub
-    ? `[Interface]\nPrivateKey = ${user.wgPriv}\nAddress = 10.8.0.${user.wgIp}/32\nDNS = 172.20.0.3\n\n[Peer]\nPublicKey = ${serverWgPub}\nPresharedKey = ${user.wgPsk}\nEndpoint = ${SERVER_IP}:51820\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 25`
+    ? `[Interface]\nPrivateKey = ${user.wgPriv}\nAddress = 10.8.0.${user.wgIp}/32\nDNS = 172.20.0.3\n\n[Peer]\nPublicKey = ${serverWgPub}\nPresharedKey = ${user.wgPsk}\nEndpoint = ${SERVER_IP}:${WG_PUBLIC_PORT}\nAllowedIPs = 0.0.0.0/0\nPersistentKeepalive = 25`
     : '';
   const ssToken = user.xrayPass ? Buffer.from(`aes-128-gcm:${user.xrayPass}`).toString('base64url') : '';
   const ssUri = ssToken ? `ss://${ssToken}@${SERVER_IP}:8388#OmniVPN-${encodeURIComponent(username)}` : '';
-  return { wgConfig, ssUri, androidCertificatePassword: ANDROID_CERTIFICATE_PASSWORD };
+  const reality = user.vlessId ? protocols.getRealityClientSettings() : null;
+  const vlessUri = reality
+    ? `vless://${user.vlessId}@${SERVER_IP}:${REALITY_PUBLIC_PORT}?${new URLSearchParams({
+      encryption: 'none',
+      flow: reality.flow,
+      security: 'reality',
+      sni: reality.serverName,
+      fp: 'chrome',
+      pbk: reality.publicKey,
+      sid: reality.shortId,
+      type: 'tcp'
+    })}#OmniVPN-${encodeURIComponent(username)}-REALITY`
+    : '';
+  return { wgConfig, ssUri, vlessUri, androidCertificatePassword: ANDROID_CERTIFICATE_PASSWORD };
 }
 
 app.get('/api/users/:username/configs', authMiddleware, (req, res) => {
@@ -561,13 +579,28 @@ app.get('/api/users/:username/configs', authMiddleware, (req, res) => {
   return res.json(configs);
 });
 
+// Revokes and deletes an IKEv2 client and its exported files. Used by delete and by
+// create rollback, so a failed create never leaves a revoked name that blocks re-use.
+async function removeIkev2Client(username) {
+  await runDockerExec(['ikev2.sh', '--revokeclient', username, '--yes'], { timeout: 60_000 });
+  const deleteIkev2 = await runDockerExec(['ikev2.sh', '--deleteclient', username, '--yes'], { timeout: 60_000 });
+  if (!deleteIkev2.success && !/does not exist|invalid client name/i.test(deleteIkev2.error)) {
+    throw new Error(deleteIkev2.error);
+  }
+  await runDockerExec([
+    'sh', '-c',
+    'rm -f "/etc/ipsec.d/$1.p12" "/etc/ipsec.d/$1.mobileconfig" "/etc/ipsec.d/$1.sswan" "/etc/ipsec.d/$1.enc.p12"',
+    'omnivpn-clean-configs', username
+  ]);
+}
+
 app.post('/api/users', authMiddleware, async (req, res) => {
   const { username, password } = req.body;
   if (typeof username !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(username)) {
     return res.status(400).json({ error: 'Client name must contain 1–64 letters, numbers, dashes, or underscores.' });
   }
-  if (password && (typeof password !== 'string' || password.length > 128 || /[\r\n\0]/.test(password))) {
-    return res.status(400).json({ error: 'Password cannot exceed 128 characters or contain line breaks.' });
+  if (password && (typeof password !== 'string' || password.length > 128 || /[\r\n\0"\\]/.test(password))) {
+    return res.status(400).json({ error: 'Password cannot exceed 128 characters or contain line breaks, quotes or backslashes.' });
   }
 
   const vpnPass = password || require('crypto').randomBytes(18).toString('base64url');
@@ -583,11 +616,14 @@ app.post('/api/users', authMiddleware, async (req, res) => {
 
   try {
     const ikeRes = await runDockerExec(['ikev2.sh', '--addclient', username], { timeout: 60_000 });
+    if (!ikeRes.success && /already exists/i.test(`${ikeRes.error}\n${ikeRes.output}`)) {
+      return res.status(409).json({ error: `A client named '${username}' already exists. Choose another name or delete it first.` });
+    }
     if (!ikeRes.success) throw new Error(`IKEv2 certificate generation failed: ${ikeRes.error}`);
 
     const pppRes = await runDockerExec(['sh', '-c', writePppScript, 'omnivpn-ppp', username, vpnPass]);
     if (!pppRes.success) {
-      await runDockerExec(['sh', '-c', 'printf "y\\n" | ikev2.sh --revokeclient "$1" || true', 'omnivpn-revoke', username]);
+      await removeIkev2Client(username).catch((e) => console.error('[Users] Rollback failed:', e.message));
       throw new Error(`L2TP credential creation failed: ${pppRes.error}`);
     }
 
@@ -597,7 +633,7 @@ app.post('/api/users', authMiddleware, async (req, res) => {
       extraProtos = protocols.addUserProtocols(username);
     } catch (e) {
       await runDockerExec(['sh', '-c', 'tmp="$(mktemp)"; awk -v user="$1" \'$1 != "\\\"" user "\\\"" { print }\' /etc/ppp/chap-secrets > "$tmp"; cat "$tmp" > /etc/ppp/chap-secrets; rm -f "$tmp"', 'omnivpn-rollback', username]);
-      await runDockerExec(['sh', '-c', 'printf "y\\n" | ikev2.sh --revokeclient "$1" || true', 'omnivpn-revoke', username]);
+      await removeIkev2Client(username).catch((rollbackError) => console.error('[Users] Rollback failed:', rollbackError.message));
       throw e;
     }
 
@@ -634,16 +670,7 @@ app.delete('/api/users/:username', authMiddleware, async (req, res) => {
     } catch(e) {}
 
     // 1. Revoke the certificate so it cannot connect, then remove its database record and files.
-    await runDockerExec(['ikev2.sh', '--revokeclient', username, '--yes'], { timeout: 60_000 });
-    const deleteIkev2 = await runDockerExec(['ikev2.sh', '--deleteclient', username, '--yes'], { timeout: 60_000 });
-    if (!deleteIkev2.success && !/does not exist|invalid client name/i.test(deleteIkev2.error)) {
-      throw new Error(deleteIkev2.error);
-    }
-    await runDockerExec([
-      'sh', '-c',
-      'rm -f "/etc/ipsec.d/$1.p12" "/etc/ipsec.d/$1.mobileconfig" "/etc/ipsec.d/$1.sswan" "/etc/ipsec.d/$1.enc.p12"',
-      'omnivpn-clean-configs', username
-    ]);
+    await removeIkev2Client(username);
 
     // 2. Remove L2TP credentials
     const removePpp = await runDockerExec([
@@ -653,12 +680,9 @@ app.delete('/api/users/:username', authMiddleware, async (req, res) => {
     ]);
     if (!removePpp.success) throw new Error(removePpp.error);
 
-    // 3. Remove WG/SS credentials
-    try {
-      protocols.removeUserProtocols(username);
-    } catch(e) {
-      console.error("Failed to remove WG/SS protocols", e);
-    }
+    // 3. Remove WG/SS credentials. A failure must not be reported as a completed delete,
+    // because the WireGuard peer and Shadowsocks password would keep working.
+    protocols.removeUserProtocols(username);
 
     await db.removeClientAdblock(username);
     res.json({ success: true, username });
@@ -692,7 +716,7 @@ app.get('/api/users/:username/download/:type', authMiddleware, async (req, res) 
 
   const tmpExport = fs.mkdtempSync('/tmp/omnivpn-export-');
   try {
-    const requiredExtensions = type === 'windows-zip' ? ['p12'] : [type];
+    const requiredExtensions = type === 'windows-zip' ? [] : [type];
     await Promise.all(requiredExtensions.map((extension) =>
       runFile('docker', ['cp', '-L', `${VPN_CONTAINER}:/etc/ipsec.d/${username}.${extension}`, tmpExport], { timeout: 30_000 })
     ));
@@ -706,45 +730,35 @@ app.get('/api/users/:username/download/:type', authMiddleware, async (req, res) 
     if (type === 'mobileconfig') {
       const filePath = `${tmpExport}/${username}.mobileconfig`;
       if (!fs.existsSync(filePath)) throw new Error('File not found');
-      const passwordResult = await runDockerExec([
-        'sh', '-c',
-        'set -e; if [ -e /etc/ipsec.d/.vpnconfig ]; then . /etc/ipsec.d/.vpnconfig; fi; printf %s "${IKEV2_CONFIG_PASSWORD:-}"'
-      ]);
-      if (!passwordResult.success) throw new Error('Apple certificate import password is unavailable');
-      const profile = prepareAppleProfile(fs.readFileSync(filePath, 'utf8'), passwordResult.output);
+      const applePassword = createExportPassword();
+      const appleP12 = await exportClientP12(username, applePassword);
+      const profile = prepareAppleProfile(fs.readFileSync(filePath, 'utf8'), applePassword, appleP12);
       fs.writeFileSync(filePath, profile, { mode: 0o600 });
       res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Content-Type', 'application/x-apple-aspen-config');
       return res.download(filePath, `${username}.mobileconfig`, () => fs.rmSync(tmpExport, { recursive: true, force: true }));
     }
 
     if (type === 'sswan') {
       const filePath = `${tmpExport}/${username}.sswan`;
       if (!fs.existsSync(filePath)) throw new Error('File not found');
-      const androidP12 = await runDockerExec([
-        'sh', '-c',
-        'set -e; . /etc/ipsec.d/.vpnconfig; dir="$(mktemp -d /tmp/omnivpn-android-XXXXXX)"; trap \'rm -rf "$dir"\' EXIT; umask 077; openssl pkcs12 -legacy -in "/etc/ipsec.d/$1.p12" -passin "pass:$IKEV2_CONFIG_PASSWORD" -nodes -out "$dir/bundle.pem" >/dev/null 2>&1; openssl pkcs12 -legacy -export -in "$dir/bundle.pem" -out "$dir/android.p12" -passout "pass:$2" -name "$1" >/dev/null 2>&1; base64 "$dir/android.p12" | tr -d "\\n"',
-        'omnivpn-android-export', username, ANDROID_CERTIFICATE_PASSWORD
-      ], { timeout: 30_000, maxBuffer: 8 * 1024 * 1024 });
-      if (!androidP12.success || !androidP12.output) {
-        throw new Error(androidP12.error || 'Android certificate export failed');
-      }
+      const androidP12 = await exportClientP12(username, ANDROID_CERTIFICATE_PASSWORD);
 
       const profile = JSON.parse(fs.readFileSync(filePath, 'utf8'));
       profile.name = username;
       profile.local = profile.local || {};
-      profile.local.p12 = androidP12.output;
+      profile.local.p12 = androidP12;
       fs.writeFileSync(filePath, `${JSON.stringify(profile, null, 2)}\n`, { mode: 0o600 });
       res.setHeader('Content-Type', 'application/vnd.strongswan.profile');
       return res.download(filePath, `${username}.sswan`, () => fs.rmSync(tmpExport, { recursive: true, force: true }));
     }
 
     if (type === 'windows-zip') {
+      // The ZIP carries its own freshly exported certificate and password, so it works
+      // whether or not VPN_PROTECT_CONFIG is enabled and never asks the user for one.
       const p12Path = `${tmpExport}/${username}.p12`;
-      if (!fs.existsSync(p12Path)) throw new Error('Client certificate not found');
-
-      const passwordResult = await runDockerExec(['sh', '-c', '. /etc/ipsec.d/.vpnconfig 2>/dev/null || true; printf %s "$IKEV2_CONFIG_PASSWORD"']);
-      const p12Password = passwordResult.success ? passwordResult.output : '';
-      if (!p12Password) throw new Error('IKEv2 client configuration password is unavailable');
+      const p12Password = createExportPassword();
+      fs.writeFileSync(p12Path, Buffer.from(await exportClientP12(username, p12Password), 'base64'), { mode: 0o600 });
 
       const psPassword = p12Password.replace(/'/g, "''");
       const profileName = username;
@@ -920,11 +934,12 @@ app.get('/api/backup/export', authMiddleware, async (req, res) => {
       fs.mkdirSync(path.join(tmpDir, directory), { recursive: true, mode: 0o700 });
     }
 
-    // 1. Copy IPsec certificates & keys from VPN container
-    await runFile('docker', ['cp', '-L', `${VPN_CONTAINER}:/etc/ipsec.d/.`, path.join(tmpDir, 'ipsec.d')], { timeout: 60_000 });
-
-    // 2. Copy L2TP/PPP credentials
-    await runFile('docker', ['cp', '-L', `${VPN_CONTAINER}:/etc/ppp/.`, path.join(tmpDir, 'ppp')], { timeout: 60_000 });
+    // 1-2. Copy IPsec certificates & keys and L2TP/PPP credentials from the VPN container.
+    // A backup without them would look complete but restore no clients, so stop instead.
+    for (const [source, target] of [['/etc/ipsec.d/.', 'ipsec.d'], ['/etc/ppp/.', 'ppp']]) {
+      const copied = await runFile('docker', ['cp', '-L', `${VPN_CONTAINER}:${source}`, path.join(tmpDir, target)], { timeout: 60_000 });
+      if (!copied.success) throw new Error(`Copying ${source} from the IPsec container failed: ${copied.error}`);
+    }
 
     // 3. Copy WG and Xray
     copyDirectoryContents('/etc/wireguard', path.join(tmpDir, 'wireguard'));
@@ -933,11 +948,11 @@ app.get('/api/backup/export', authMiddleware, async (req, res) => {
     // 4. Copy SQLite activity DB & JSON settings
     const dbSource = path.join(__dirname, 'data', 'vpn_activity.db');
     if (fs.existsSync(dbSource)) {
-      fs.copyFileSync(dbSource, path.join(tmpDir, 'data', 'vpn_activity.db'));
+      copyFileContents(dbSource, path.join(tmpDir, 'data', 'vpn_activity.db'));
     }
     const jsonDb = path.join(__dirname, 'data', 'users.json');
     if (fs.existsSync(jsonDb)) {
-      fs.copyFileSync(jsonDb, path.join(tmpDir, 'data', 'users.json'));
+      copyFileContents(jsonDb, path.join(tmpDir, 'data', 'users.json'));
     }
 
     // 4. Copy vpn.env from the running environment (reconstruct from env vars)
@@ -975,7 +990,8 @@ app.get('/api/backup/export', authMiddleware, async (req, res) => {
     if (fs.existsSync(tmpDir)) fs.rmSync(tmpDir, { recursive: true, force: true });
     fs.rmSync(encryptedPath, { force: true });
     console.error('[Backup] Export failed:', err.message);
-    sendServerError(res, err, 'The encrypted backup could not be created.');
+    // Admin-only route: say why, so the cause can be fixed without reading server logs.
+    sendServerError(res, err, `The encrypted backup could not be created: ${err.message}`);
   }
 });
 

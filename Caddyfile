@@ -1,7 +1,12 @@
 {
   email {$ACME_EMAIL:admin@example.com}
+  # Browsers send no SNI when the dashboard is opened by IP address; this lets
+  # Caddy still pick the certificate for WEBUI_DOMAIN when it is an IP.
+  default_sni {$WEBUI_DOMAIN:localhost}
 }
 
+# WEBUI_DOMAIN may be a DNS name (publicly trusted certificate) or the server's
+# IP address (Caddy's own certificate; the browser warns once).
 {$WEBUI_DOMAIN:localhost} {
   encode zstd gzip
   reverse_proxy vpn-webui:8080
