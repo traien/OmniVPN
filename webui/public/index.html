@@ -3,8 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>VPN Control Panel</title>
-  <link rel="stylesheet" href="style.css?v=connection-center-6">
+  <title>OmniVPN · VPN Control Panel</title>
+  <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <meta name="theme-color" content="#0a0c10">
+  <link rel="stylesheet" href="style.css?v=connection-center-10">
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="bg-[#0a0c10] text-slate-100 min-h-screen flex flex-col">
@@ -15,8 +19,11 @@
   <div id="login-screen" class="fixed inset-0 bg-[#0a0c10] z-50 flex items-center justify-center p-4">
     <div class="w-full max-w-sm bg-[#12151c] border border-[#242b38] rounded-xl p-8 shadow-2xl">
       <div class="flex items-center gap-3 mb-6">
-        <div class="w-3 h-3 rounded-full bg-emerald-500 shadow-[0_0_8px_#10b981]"></div>
-        <h1 class="text-lg font-bold tracking-tight">VPN Control Panel</h1>
+        <img src="icon.svg" alt="" class="app-logo w-10 h-10">
+        <div>
+          <h1 class="text-lg font-bold tracking-tight">VPN Control Panel</h1>
+          <p class="text-[11px] text-slate-500 font-semibold tracking-wider uppercase">OmniVPN</p>
+        </div>
       </div>
       <p class="text-xs text-slate-400 mb-6">Enter your master administrator key to manage the VPN gateway.</p>
 
@@ -46,8 +53,9 @@
         <!-- Logo & Navigation Tabs -->
         <div class="flex items-center gap-4 lg:gap-6 shrink-0 overflow-x-auto no-scrollbar">
           <div class="flex items-center gap-2.5 shrink-0">
-            <div class="pulse-beacon"></div>
+            <img src="icon.svg" alt="" class="app-logo w-8 h-8">
             <span class="font-bold text-sm tracking-tight text-white whitespace-nowrap">VPN Control Panel</span>
+            <span class="pulse-beacon" title="Dashboard is live"></span>
           </div>
 
         </div>
@@ -55,24 +63,29 @@
         <!-- Real-time Telemetry & Actions -->
         <div class="flex items-center gap-3 shrink-0 ml-4">
           <div class="hidden xl:flex items-center gap-4 text-xs font-mono text-slate-400 border-r border-[#242b38] pr-4 shrink-0">
-            <div>IP: <span id="stat-ip" class="text-slate-200 font-semibold">37.27.11.96</span></div>
+            <div>IP: <span id="stat-ip" class="text-slate-200 font-semibold">—</span></div>
             <div>Connected: <span id="stat-tunnels" class="text-emerald-400 font-bold">0</span></div>
             <div>Uptime: <span id="stat-uptime" class="text-slate-200">-</span></div>
           </div>
 
-          <button onclick="exportBackup()" class="btn-secondary text-xs shrink-0 whitespace-nowrap" title="Export Full VPN Backup">
+          <button onclick="exportBackup()" class="btn-secondary text-xs shrink-0 whitespace-nowrap" title="Download an encrypted backup of every client, key and setting">
             <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
             <span class="hidden sm:inline">Export</span>
           </button>
 
-          <button onclick="openImportModal()" class="btn-secondary text-xs shrink-0 whitespace-nowrap" title="Import VPN Backup">
+          <button onclick="openImportModal()" class="btn-secondary text-xs shrink-0 whitespace-nowrap" title="Restore a backup made with Export (replaces current clients)">
             <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
             <span class="hidden sm:inline">Import</span>
           </button>
 
-          <button onclick="showDiagnostics()" class="btn-secondary text-xs shrink-0 whitespace-nowrap" title="View IPsec Daemon Output">
+          <button onclick="showDiagnostics()" class="btn-secondary text-xs shrink-0 whitespace-nowrap" title="Raw IPsec status, for troubleshooting connections">
             <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path></svg>
             <span class="hidden md:inline">Telemetry</span>
+          </button>
+
+          <button onclick="openModal('modal-help')" class="btn-secondary text-xs shrink-0 whitespace-nowrap" title="How the dashboard and each VPN option work">
+            <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+            <span class="hidden sm:inline">Help</span>
           </button>
 
           <button onclick="logout()" class="btn-icon shrink-0" title="Logout">
@@ -95,7 +108,7 @@
         <section class="grid grid-cols-2 md:grid-cols-4 gap-4">
           <div class="surface-card p-4">
             <div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1">Gateway Endpoint</div>
-            <div id="card-ip" class="text-base font-bold font-mono text-white">37.27.11.96</div>
+            <div id="card-ip" class="text-base font-bold font-mono text-white">—</div>
             <div class="text-[11px] text-slate-400 mt-1 flex items-center gap-1.5">
               <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> UDP 500 / 4500
             </div>
@@ -105,11 +118,14 @@
             <div class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1">IPsec PSK</div>
             <div class="flex items-center justify-between">
               <div id="card-psk" class="text-sm font-bold font-mono text-amber-400 truncate">••••••••••••</div>
-              <button onclick="togglePSK()" class="text-slate-400 hover:text-white p-1 text-xs">
+              <div class="flex items-center gap-1 shrink-0">
+              <button type="button" onclick="copyPSK()" class="cc-copy" title="Copy the IPsec pre-shared key">Copy</button>
+              <button type="button" onclick="togglePSK()" class="text-slate-400 hover:text-white p-1 text-xs" title="Show or hide the key" aria-label="Show or hide the IPsec pre-shared key">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
               </button>
+              </div>
             </div>
-            <div class="text-[11px] text-slate-400 mt-1">Pre-shared key for L2TP clients</div>
+            <div class="text-[11px] text-slate-400 mt-1">Only for legacy L2TP/IPsec setups. IKEv2, WireGuard and REALITY profiles do not need it.</div>
           </div>
 
           <div class="surface-card p-4">
@@ -351,7 +367,7 @@
 
     <!-- Footer -->
     <footer class="border-t border-[#242b38] py-4 text-center text-xs text-slate-500 font-mono">
-      VPN Control Panel • 37.27.11.96
+      VPN Control Panel • <span id="footer-ip">—</span>
     </footer>
 
   </div>
@@ -373,13 +389,7 @@
           <label class="block text-xs font-semibold text-slate-400 mb-1.5">Client Identifier (Username)</label>
           <input type="text" id="new-username" required placeholder="e.g. john_laptop" pattern="[a-zA-Z0-9_-]+"
                  class="w-full px-3 py-2 bg-[#0a0c10] border border-[#242b38] rounded-md text-xs font-mono text-slate-200 focus:outline-none focus:border-blue-500">
-          <p class="text-[11px] text-slate-500 mt-1">Used for IKEv2 certificates and L2TP credentials.</p>
-        </div>
-
-        <div>
-          <label class="block text-xs font-semibold text-slate-400 mb-1.5">L2TP Account Password (Optional)</label>
-          <input type="password" id="new-password" placeholder="Leave blank to auto-generate"
-                 class="w-full px-3 py-2 bg-[#0a0c10] border border-[#242b38] rounded-md text-xs font-mono text-slate-200 focus:outline-none focus:border-blue-500">
+          <p class="text-[11px] text-slate-500 mt-1">Only a name is needed. Certificates, keys and passwords are generated and built into every downloaded profile.</p>
         </div>
 
         <div class="pt-2 flex items-center justify-end gap-2">
@@ -394,121 +404,176 @@
 
   <!-- Modal: Client Connection Center -->
   <div id="modal-guide" class="modal-backdrop">
-    <div class="modal-content connection-center p-6">
-      <div class="flex items-center justify-between pb-4 border-b border-[#242b38] mb-4">
+    <div class="modal-content connection-center" role="dialog" aria-modal="true" aria-labelledby="guide-title">
+      <header class="cc-header">
         <div>
-          <p class="text-[10px] uppercase tracking-[0.18em] text-slate-500 mb-1">Connection center</p>
+          <p class="cc-eyebrow">Connection center</p>
           <div class="flex items-center gap-2">
-            <h3 class="text-base font-bold text-white">Connect a device</h3>
-            <span id="guide-username" class="text-xs font-mono px-2 py-0.5 bg-blue-500/10 text-blue-400 border border-blue-500/20 rounded"></span>
+            <h3 id="guide-title" class="cc-title">Connect a device</h3>
+            <span id="guide-username" class="cc-user"></span>
           </div>
         </div>
-        <button onclick="closeModal('modal-guide')" class="text-slate-400 hover:text-white text-xl" aria-label="Close connection center">&times;</button>
-      </div>
+        <button type="button" onclick="closeModal('modal-guide')" class="cc-close" aria-label="Close connection center (Esc)" title="Close (Esc)">&times;</button>
+      </header>
 
-      <div class="connection-scroll text-xs">
-        <section aria-labelledby="native-connections-title">
-          <div class="flex items-end justify-between mb-2">
-            <div>
-              <h4 id="native-connections-title" class="font-bold text-slate-200">IKEv2 device profiles</h4>
-              <p class="text-[11px] text-slate-500 mt-0.5">Choose the device you are setting up.</p>
-            </div>
-          </div>
+      <div class="connection-scroll">
+        <div class="cc-choose">
+          <strong>Which one should I use?</strong>
+          <ol>
+            <li><b>Built-in VPN (IKEv2)</b> first: no app to install.</li>
+            <li>Network blocks it? Use <b>WireGuard</b>: fast, one free app.</li>
+            <li>Still blocked (strict networks, some countries)? Use <b>VLESS + REALITY</b>: it looks like normal HTTPS.</li>
+          </ol>
+        </div>
+
+        <section class="cc-section" aria-labelledby="native-connections-title">
+          <h4 id="native-connections-title" class="cc-section-title">Built-in VPN (IKEv2)</h4>
+          <p class="cc-section-hint">Uses the device's own VPN settings. Needs UDP ports 500 and 4500 open on the network.</p>
           <div class="connection-list">
             <div class="connection-option">
               <div class="connection-platform">WIN</div>
               <div class="min-w-0 flex-1">
-                <div class="font-semibold text-slate-200">Windows 10 & 11</div>
-                <p class="text-[11px] text-slate-500">ZIP with a validated administrator installer. The Windows VPN profile uses this client name.</p>
+                <div class="cc-option-title">Windows 10 &amp; 11</div>
+                <ol class="cc-steps">
+                  <li>Download the ZIP, right-click it and choose <b>Extract All</b>.</li>
+                  <li>Double-click <code>install_windows_ikev2.bat</code> and allow it to run as administrator. No password is asked.</li>
+                  <li>Restart Windows once.</li>
+                  <li>Connect from <b>Settings &rsaquo; Network &amp; internet &rsaquo; VPN</b>, or the network icon in the taskbar.</li>
+                </ol>
               </div>
-              <button id="guide-btn-win-zip" class="btn-primary text-[11px] shrink-0">Download ZIP</button>
+              <button id="guide-btn-win-zip" class="cc-btn cc-btn-primary cc-btn-download">Download ZIP</button>
             </div>
             <div class="connection-option">
-              <div class="connection-platform">APL</div>
+              <div class="connection-platform">MAC</div>
               <div class="min-w-0 flex-1">
-                <div class="font-semibold text-slate-200">macOS & iOS</div>
-                <p class="text-[11px] text-slate-500">Native Apple configuration profile.</p>
+                <div class="cc-option-title">macOS</div>
+                <ol class="cc-steps">
+                  <li>Download the profile and double-click it.</li>
+                  <li>Open <b>System Settings &rsaquo; General &rsaquo; Device Management</b> (older macOS: <b>Profiles</b>), select it and click <b>Install</b>.</li>
+                  <li>Connect from <b>System Settings &rsaquo; VPN</b>. No password is asked.</li>
+                </ol>
               </div>
-              <button id="guide-btn-apple" class="btn-secondary text-[11px] shrink-0">Download profile</button>
+              <button id="guide-btn-apple" class="cc-btn cc-btn-primary cc-btn-download">Download profile</button>
+            </div>
+            <div class="connection-option">
+              <div class="connection-platform">iOS</div>
+              <div class="min-w-0 flex-1">
+                <div class="cc-option-title">iPhone &amp; iPad</div>
+                <ol class="cc-steps">
+                  <li>Open this dashboard in <b>Safari</b> on the iPhone and tap <b>Download profile</b> (or AirDrop the profile from a Mac).</li>
+                  <li>Open <b>Settings</b>, tap <b>Profile Downloaded</b>, then <b>Install</b>.</li>
+                  <li>Connect from <b>Settings &rsaquo; VPN</b>.</li>
+                </ol>
+              </div>
+              <button id="guide-btn-ios" class="cc-btn cc-btn-primary cc-btn-download">Download profile</button>
             </div>
             <div class="connection-option">
               <div class="connection-platform">AND</div>
               <div class="min-w-0 flex-1">
-                <div class="connection-title-row">
-                  <span class="font-semibold text-slate-200">Android</span>
-                  <a class="play-link" href="https://play.google.com/store/apps/details?id=org.strongswan.android" target="_blank" rel="noopener noreferrer" aria-label="Get strongSwan VPN Client on Google Play" title="Get strongSwan VPN Client on Google Play">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.8v16.4l13-8.2L5 3.8Z"/></svg>
-                    <span>Google Play</span>
-                  </a>
-                </div>
-                <p class="text-[11px] text-slate-500">Import into strongSwan, then enter the certificate password shown below.</p>
-                <div class="android-password-row mt-1">
-                  <span>Password:</span>
+                <div class="cc-option-title">Android</div>
+                <div class="cc-install"><span class="cc-install-label">Install strongSwan</span><a class="cc-store" href="https://play.google.com/store/apps/details?id=org.strongswan.android" target="_blank" rel="noopener noreferrer" title="Get strongSwan VPN Client on Google Play">Google Play</a><a class="cc-store" href="https://download.strongswan.org/Android/" target="_blank" rel="noopener noreferrer" title="strongSwan APK downloads (for phones without Google Play)">APK</a></div>
+                <ol class="cc-steps">
+                  <li>Download the profile to the phone.</li>
+                  <li>In strongSwan tap <b>&#8942; &rsaquo; Import VPN profile</b> and pick the file.</li>
+                  <li>When it asks for the certificate password, enter the one below, then tap the profile to connect.</li>
+                </ol>
+                <div class="cc-secret">
+                  <span class="cc-secret-label">Certificate password</span>
                   <code id="guide-android-password"></code>
-                  <button type="button" onclick="copyElementText('guide-android-password')">Copy</button>
+                  <button type="button" class="cc-copy" onclick="copyElementText('guide-android-password', this)">Copy</button>
                 </div>
               </div>
-              <button id="guide-btn-android" class="btn-secondary text-[11px] shrink-0">Download profile</button>
+              <button id="guide-btn-android" class="cc-btn cc-btn-primary cc-btn-download">Download profile</button>
             </div>
           </div>
         </section>
 
-        <section id="guide-modern-protocols" class="mt-5 pt-5 border-t border-[#242b38]" aria-labelledby="modern-connections-title">
-          <div class="mb-3">
-            <h4 id="modern-connections-title" class="font-bold text-slate-200">Alternative protocols</h4>
-            <p class="text-[11px] text-slate-500 mt-0.5">Scan on mobile or copy into the matching client app.</p>
+        <section id="guide-l2tp" class="hidden cc-section" aria-labelledby="l2tp-title">
+          <h4 id="l2tp-title" class="cc-section-title">Legacy L2TP/IPsec login</h4>
+          <p class="cc-section-hint">Only for old devices without IKEv2. Use the server address, this client's name as the username, the password below, and the IPsec PSK from the dashboard. Shown once now; the dashboard does not store it.</p>
+          <div class="cc-secret">
+            <span class="cc-secret-label">L2TP password</span>
+            <code id="guide-l2tp-password"></code>
+            <button type="button" class="cc-copy" onclick="copyElementText('guide-l2tp-password', this)">Copy</button>
           </div>
-          <div class="grid gap-3">
+        </section>
+
+        <section id="guide-modern-protocols" class="cc-section" aria-labelledby="modern-connections-title">
+          <h4 id="modern-connections-title" class="cc-section-title">VPN apps</h4>
+          <p class="cc-section-hint">On a phone, scan the QR code from the app. On a computer, copy the text or download the file. Click a QR code to enlarge it.</p>
+          <div class="cc-protocols">
             <div id="guide-wireguard" class="connection-config">
-              <div class="flex items-center justify-between mb-2">
-                <div class="connection-title-row">
-                  <span class="font-semibold text-blue-400">WireGuard</span>
-                  <a class="play-link" href="https://play.google.com/store/apps/details?id=com.wireguard.android" target="_blank" rel="noopener noreferrer" aria-label="Get WireGuard on Google Play" title="Get WireGuard on Google Play">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.8v16.4l13-8.2L5 3.8Z"/></svg>
-                    <span>Google Play</span>
-                  </a>
-                </div>
-                <div class="flex items-center gap-3">
-                  <button id="guide-btn-wireguard" class="text-blue-400 hover:underline text-[11px]">Download .conf</button>
-                  <button onclick="copyElementText('guide-wg-config')" class="text-emerald-400 hover:underline text-[11px]">Copy config</button>
+              <div class="cc-card-head">
+                <span class="cc-card-title"><span class="cc-dot" style="background:#60a5fa"></span>WireGuard</span>
+                <div class="cc-actions">
+                  <button id="guide-btn-wireguard" class="cc-btn">Download .conf</button>
+                  <button type="button" class="cc-btn cc-copy" onclick="copyElementText('guide-wg-config', this)">Copy config</button>
                 </div>
               </div>
-              <div class="flex gap-3 items-start">
-                <pre id="guide-wg-config" class="connection-code flex-1"></pre>
-                <div id="guide-wg-qrcode" class="connection-qr"></div>
+              <p class="cc-card-hint">Fast everyday choice. Uses UDP port 51820 unless the server changed it.</p>
+              <div class="cc-install"><span class="cc-install-label">Install</span><a class="cc-store" href="https://download.wireguard.com/windows-client/wireguard-installer.exe" target="_blank" rel="noopener noreferrer" title="WireGuard for Windows (official installer)">Windows</a><a class="cc-store" href="https://apps.apple.com/app/wireguard/id1451685025" target="_blank" rel="noopener noreferrer" title="WireGuard on the Mac App Store">macOS</a><a class="cc-store" href="https://apps.apple.com/app/wireguard/id1441195209" target="_blank" rel="noopener noreferrer" title="WireGuard on the App Store">iPhone / iPad</a><a class="cc-store" href="https://play.google.com/store/apps/details?id=com.wireguard.android" target="_blank" rel="noopener noreferrer" title="Get WireGuard on Google Play">Android</a><a class="cc-store" href="https://www.wireguard.com/install/" target="_blank" rel="noopener noreferrer" title="WireGuard install instructions for Linux">Linux</a></div>
+              <ol class="cc-steps">
+                <li><b>Phone:</b> open WireGuard, tap <b>+ &rsaquo; Scan from QR code</b>, scan the code below, name it, and switch it on.</li>
+                <li><b>Computer:</b> click <b>Download .conf</b>, then in WireGuard choose <b>Import tunnel(s) from file</b> and click <b>Activate</b>.</li>
+              </ol>
+              <div class="cc-card-body">
+                <pre id="guide-wg-config" class="connection-code"></pre>
+                <div id="guide-wg-qrcode" class="connection-qr" title="Click to enlarge" onclick="this.classList.toggle('is-large')"></div>
+              </div>
+            </div>
+            <div id="guide-reality" class="connection-config">
+              <div class="cc-card-head">
+                <span class="cc-card-title"><span class="cc-dot" style="background:#fbbf24"></span>VLESS + REALITY</span>
+                <div class="cc-actions">
+                  <button type="button" class="cc-btn cc-copy" onclick="copyElementText('guide-reality-config', this)">Copy link</button>
+                </div>
+              </div>
+              <p class="cc-card-hint">For networks that block VPNs: the connection looks like an ordinary visit to a well-known HTTPS site.</p>
+              <div class="cc-install"><span class="cc-install-label">Install Hiddify</span><a class="cc-store" href="https://github.com/hiddify/hiddify-app/releases/latest" target="_blank" rel="noopener noreferrer" title="Hiddify for Windows (GitHub releases)">Windows</a><a class="cc-store" href="https://github.com/hiddify/hiddify-app/releases/latest" target="_blank" rel="noopener noreferrer" title="Hiddify for macOS (GitHub releases)">macOS</a><a class="cc-store" href="https://apps.apple.com/app/hiddify-proxy-vpn/id6596777532" target="_blank" rel="noopener noreferrer" title="Hiddify on the App Store">iPhone / iPad</a><a class="cc-store" href="https://play.google.com/store/apps/details?id=app.hiddify.com" target="_blank" rel="noopener noreferrer" title="Get Hiddify on Google Play">Android</a><a class="cc-store" href="https://github.com/hiddify/hiddify-app/releases/latest" target="_blank" rel="noopener noreferrer" title="Hiddify for Linux (GitHub releases)">Linux</a></div>
+              <div class="cc-install"><span class="cc-install-label">Or</span><a class="cc-store" href="https://github.com/2dust/v2rayN/releases/latest" target="_blank" rel="noopener noreferrer" title="v2rayN (GitHub releases)">v2rayN · Windows</a><a class="cc-store" href="https://github.com/2dust/v2rayNG/releases/latest" target="_blank" rel="noopener noreferrer" title="v2rayNG (GitHub releases)">v2rayNG · Android</a><a class="cc-store" href="https://apps.apple.com/app/streisand/id6450534064" target="_blank" rel="noopener noreferrer" title="Streisand on the App Store">Streisand · iPhone</a><a class="cc-store" href="https://apps.apple.com/app/v2box-v2ray-client/id6446814690" target="_blank" rel="noopener noreferrer" title="V2Box on the App Store">V2Box · iPhone</a></div>
+              <ol class="cc-steps">
+                <li><b>Phone:</b> in Hiddify tap <b>+ &rsaquo; Scan QR code</b> and scan the code below.</li>
+                <li><b>Computer:</b> click <b>Copy link</b>, then in Hiddify click <b>+ &rsaquo; Add from clipboard</b>.</li>
+                <li>Tap the big connect button. In v2rayN or v2rayNG use <b>Import from clipboard</b> instead.</li>
+              </ol>
+              <div class="cc-card-body">
+                <pre id="guide-reality-config" class="connection-code break-all"></pre>
+                <div id="guide-reality-qrcode" class="connection-qr" title="Click to enlarge" onclick="this.classList.toggle('is-large')"></div>
               </div>
             </div>
             <div id="guide-shadowsocks" class="connection-config">
-              <div class="flex items-center justify-between mb-2">
-                <div class="connection-title-row">
-                  <span class="font-semibold text-purple-400">Shadowsocks</span>
-                  <a class="play-link" href="https://play.google.com/store/apps/details?id=com.github.shadowsocks" target="_blank" rel="noopener noreferrer" aria-label="Get Shadowsocks on Google Play" title="Get Shadowsocks on Google Play">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.8v16.4l13-8.2L5 3.8Z"/></svg>
-                    <span>Google Play</span>
-                  </a>
+              <div class="cc-card-head">
+                <span class="cc-card-title"><span class="cc-dot" style="background:#c084fc"></span>Shadowsocks</span>
+                <div class="cc-actions">
+                  <button type="button" class="cc-btn cc-copy" onclick="copyElementText('guide-ss-config', this)">Copy link</button>
                 </div>
-                <button onclick="copyElementText('guide-ss-config')" class="text-emerald-400 hover:underline text-[11px]">Copy URI</button>
               </div>
-              <div class="flex gap-3 items-start">
-                <pre id="guide-ss-config" class="connection-code flex-1 break-all"></pre>
-                <div id="guide-ss-qrcode" class="connection-qr"></div>
+              <p class="cc-card-hint">A simple encrypted proxy. Easier to detect than REALITY; use it where it already works.</p>
+              <div class="cc-install"><span class="cc-install-label">Install</span><span class="cc-install-note">Hiddify (links above) on every platform, or</span><a class="cc-store" href="https://play.google.com/store/apps/details?id=com.github.shadowsocks" target="_blank" rel="noopener noreferrer" title="Get Shadowsocks on Google Play">Shadowsocks · Android</a></div>
+              <ol class="cc-steps">
+                <li>Scan the QR code, or copy the link and add it from the clipboard, exactly as for REALITY.</li>
+              </ol>
+              <div class="cc-card-body">
+                <pre id="guide-ss-config" class="connection-code break-all"></pre>
+                <div id="guide-ss-qrcode" class="connection-qr" title="Click to enlarge" onclick="this.classList.toggle('is-large')"></div>
               </div>
             </div>
           </div>
         </section>
 
-        <details class="connection-advanced mt-5">
-          <summary>Advanced / manual certificate</summary>
+        <details class="connection-advanced cc-section">
+          <summary>Advanced: manual certificate</summary>
           <div class="flex items-center justify-between gap-4 pt-3">
-            <p class="text-[11px] text-slate-500">Download the protected PKCS#12 certificate for manual IKEv2 setup.</p>
-            <button id="guide-btn-p12" class="btn-secondary text-[11px] shrink-0">Download .p12</button>
+            <p class="cc-option-hint">The raw PKCS#12 certificate for manual IKEv2 setup, for example strongSwan or NetworkManager on Linux.</p>
+            <button id="guide-btn-p12" class="cc-btn cc-btn-download">Download .p12</button>
           </div>
         </details>
       </div>
 
-      <div class="mt-5 pt-3 border-t border-[#242b38] text-right">
-        <button onclick="closeModal('modal-guide')" class="btn-secondary text-xs">Close</button>
-      </div>
+      <footer class="cc-footer">
+        <span class="cc-footer-hint">Press Esc to close</span>
+        <button type="button" onclick="closeModal('modal-guide')" class="cc-btn">Close</button>
+      </footer>
     </div>
   </div>
 
@@ -523,6 +588,69 @@
       <div class="mt-4 text-right">
         <button onclick="closeModal('modal-diag')" class="btn-secondary text-xs">Close</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Modal: Help -->
+  <div id="modal-help" class="modal-backdrop">
+    <div class="modal-content connection-center help-center" role="dialog" aria-modal="true" aria-labelledby="help-title">
+      <header class="cc-header">
+        <div>
+          <p class="cc-eyebrow">Help</p>
+          <h3 id="help-title" class="cc-title">How OmniVPN works</h3>
+        </div>
+        <button type="button" onclick="closeModal('modal-help')" class="cc-close" aria-label="Close help (Esc)" title="Close (Esc)">&times;</button>
+      </header>
+
+      <div class="connection-scroll help-body">
+        <section>
+          <h4 class="cc-section-title">Getting someone connected</h4>
+          <ol class="cc-steps">
+            <li>Click <b>New Client</b> and type a name, for example <code>sara_phone</code>. Nothing else is needed: keys and passwords are generated for you.</li>
+            <li>On the client's card click <b>Connect device</b>. The connection center lists every device type, the app to install, and the steps.</li>
+            <li>Give each person (or device) its own client, so you can remove one without affecting the others.</li>
+          </ol>
+        </section>
+
+        <section class="cc-section">
+          <h4 class="cc-section-title">Which connection to use</h4>
+          <dl class="help-list">
+            <div><dt>IKEv2 (built-in)</dt><dd>Windows, macOS, iPhone and Android (with strongSwan). No extra app on Apple devices or Windows. Needs UDP ports 500 and 4500, which some hotel, office and mobile networks block.</dd></div>
+            <div><dt>WireGuard</dt><dd>Fastest and most reliable. Free official app on every platform. Uses one UDP port (51820 by default; the server owner can move it to 443).</dd></div>
+            <div><dt>VLESS + REALITY</dt><dd>For networks that detect and block VPNs. The connection looks like an ordinary visit to a well-known HTTPS site. Use Hiddify, v2rayN, v2rayNG, Streisand or V2Box.</dd></div>
+            <div><dt>Shadowsocks</dt><dd>A simple encrypted proxy. Works where it is not blocked; REALITY is harder to detect.</dd></div>
+            <div><dt>L2TP/IPsec</dt><dd>Only for very old devices. Its password is shown once when the client is created; it also needs the IPsec PSK from the overview.</dd></div>
+          </dl>
+        </section>
+
+        <section class="cc-section">
+          <h4 class="cc-section-title">Dashboard features</h4>
+          <dl class="help-list">
+            <div><dt>Client card</dt><dd>A green dot means a device of that client is connected now. The trash icon deletes the client: its certificate is revoked and its keys removed, so all its devices stop connecting.</dd></div>
+            <div><dt>Ad &amp; Malware Block</dt><dd>Per client. When on, the VPN's DNS refuses known ad, tracker and malware domains for that client. It does not log the sites visited.</dd></div>
+            <div><dt>Live bandwidth &amp; devices</dt><dd>Traffic through the server and the devices connected right now, refreshed every few seconds.</dd></div>
+            <div><dt>Gateway endpoint</dt><dd>The address devices connect to.</dd></div>
+            <div><dt>IPsec PSK</dt><dd>Shared key for legacy L2TP/IPsec only. IKEv2, WireGuard and REALITY profiles do not need it.</dd></div>
+            <div><dt>Export</dt><dd>Downloads an encrypted <code>.ovpnbackup</code> file with every client, key and setting. Keep it safe: it can recreate every client.</dd></div>
+            <div><dt>Import</dt><dd>Restores an Export file. It replaces the current clients and restarts the VPN services. The server needs the same <code>BACKUP_PASSPHRASE</code> as the one that made the backup.</dd></div>
+            <div><dt>Telemetry</dt><dd>Raw IPsec status from the server, for troubleshooting a connection that will not come up.</dd></div>
+          </dl>
+        </section>
+
+        <section class="cc-section">
+          <h4 class="cc-section-title">If a device cannot connect</h4>
+          <ol class="cc-steps">
+            <li>Try another connection type: IKEv2, then WireGuard, then REALITY.</li>
+            <li>Make sure the server's firewall allows the ports: UDP 500, 4500 and 51820; TCP 8443 (REALITY), 8388 (Shadowsocks) and 443 (this dashboard).</li>
+            <li>After the server address or a port changes, download the profile or copy the link again.</li>
+          </ol>
+        </section>
+      </div>
+
+      <footer class="cc-footer">
+        <span class="cc-footer-hint">Press Esc to close</span>
+        <button type="button" onclick="closeModal('modal-help')" class="cc-btn">Close</button>
+      </footer>
     </div>
   </div>
 
@@ -541,10 +669,10 @@
 
       <div class="space-y-4">
         <div>
-          <label class="block text-xs font-semibold text-slate-400 mb-1.5">Select Backup Archive (.tar.gz)</label>
-          <input type="file" id="import-file" accept=".tar.gz,.gz,.tgz"
+          <label class="block text-xs font-semibold text-slate-400 mb-1.5">Select backup file (.ovpnbackup)</label>
+          <input type="file" id="import-file" accept=".ovpnbackup"
                  class="w-full px-3 py-2 bg-[#0a0c10] border border-[#242b38] rounded-md text-xs text-slate-200 file:mr-3 file:py-1 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-blue-500/20 file:text-blue-400 hover:file:bg-blue-500/30 file:cursor-pointer focus:outline-none">
-          <p class="text-[11px] text-slate-500 mt-1">Upload a <code class="text-slate-400">vpn_backup_*.tar.gz</code> file exported from a VPN Control Panel.</p>
+          <p class="text-[11px] text-slate-500 mt-1">Choose an <code class="text-slate-400">omnivpn_backup_*.ovpnbackup</code> file made with <b>Export</b>. The server must have the same <code class="text-slate-400">BACKUP_PASSPHRASE</code> it was made with.</p>
         </div>
 
         <div id="import-progress" class="hidden">
@@ -565,9 +693,9 @@
   </div>
 
   <!-- Toast Notification Container -->
-  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+  <div id="toast-container" aria-live="polite"></div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-  <script src="app.js?v=connection-center-6"></script>
+  <script src="app.js?v=connection-center-10"></script>
 </body>
 </html>

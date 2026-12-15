@@ -1,11 +1,11 @@
-FROM node:20.19.4-alpine3.22 AS dependencies
+FROM node:22.22.3-alpine3.22 AS dependencies
 
 WORKDIR /app
 RUN apk add --no-cache python3 make g++
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts=false && npm cache clean --force
 
-FROM node:20.19.4-alpine3.22
+FROM node:22.22.3-alpine3.22
 
 RUN apk add --no-cache bash docker-cli tini wireguard-tools \
     && mkdir -p /app/data /etc/wireguard/wg_confs /etc/xray /tmp/vpn-uploads \

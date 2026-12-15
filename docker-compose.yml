@@ -79,14 +79,14 @@ services:
       ACME_EMAIL: ${ACME_EMAIL:-admin@example.com}
     ports:
       - "80:80"
-      - "443:443"
-      - "443:443/udp"
+      - "${CADDY_HTTPS_PORT:-443}:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
     networks:
-      - vpn-net
+      vpn-net:
+        ipv4_address: 172.20.0.6
     depends_on:
       vpn-webui:
         condition: service_healthy
@@ -109,7 +109,7 @@ services:
       INTERNAL_SUBNET: "10.8.0.0"
       ALLOWEDIPS: "0.0.0.0/0"
     ports:
-      - "51820:51820/udp"
+      - "${WG_PORT:-51820}:51820/udp"
     volumes:
       - /lib/modules:/lib/modules:ro
       - wireguard-data:/config
@@ -129,6 +129,7 @@ services:
     ports:
       - "8388:8388/tcp"
       - "8388:8388/udp"
+      - "${REALITY_PORT:-8443}:8443/tcp"
     volumes:
       - xray-data:/etc/xray
     read_only: true

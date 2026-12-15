@@ -7,6 +7,8 @@ const DNS_PORT = parseInt(process.env.DNS_PORT || '53', 10);
 
 // In-memory mapping of IP -> Username for quick lookup
 const clientIpMap = new Map();
+const TYPE_NAMES = new Map(Object.entries(dns2.Packet.TYPE).map(([name, value]) => [value, name]));
+const RCODE_SERVFAIL = 2;
 
 function updateClientIpMap(ip, username) {
   if (ip && username) {
@@ -35,7 +37,9 @@ function startDnsProxy() {
 
       for (const question of request.questions) {
         const domain = question.name;
-        const qtype = Packet.TYPE[question.type] || 'A';
+        // question.type is numeric; the resolver needs its name (A, AAAA, MX, ...).
+        const qtype = TYPE_NAMES.get(question.type);
+        if (!qtype) continue;
 
         // Check Ad & Malware Blocklist
         if (adblockActive && adblock.isBlocked(domain)) {
@@ -61,8 +65,12 @@ function startDnsProxy() {
           if (result && result.authorities) {
             response.authorities.push(...result.authorities);
           }
+          // Pass NXDOMAIN and other upstream failures through instead of an empty success.
+          if (result && result.header && result.header.rcode) {
+            response.header.rcode = result.header.rcode;
+          }
         } catch (err) {
-          // Upstream resolution timeout/error
+          response.header.rcode = RCODE_SERVFAIL;
         }
       }
 
