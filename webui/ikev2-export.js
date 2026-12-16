@@ -33,7 +33,9 @@ function createExportPassword() {
 
 async function exportClientP12(username, password) {
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(username)) throw new Error('Invalid client name.');
-  if (typeof password !== 'string' || !/^[A-Za-z0-9_-]{6,128}$/.test(password)) {
+  // An empty password is allowed: the manual .p12 download is passwordless, so the
+  // Windows import wizard and Linux clients accept it with the field left empty.
+  if (typeof password !== 'string' || (password !== '' && !/^[A-Za-z0-9_-]{6,128}$/.test(password))) {
     throw new Error('Unsupported certificate export password.');
   }
   const result = await runDockerExec(

@@ -736,7 +736,7 @@ async function importBackup() {
 
     if (data.success) {
       closeModal('modal-import');
-      showToast('Backup imported! VPN is restarting...', 'success');
+      showToast('Backup restored. The VPN services are restarting.', 'success');
 
       if (data.restored && data.restored.length > 0) {
         setTimeout(() => {
@@ -744,8 +744,9 @@ async function importBackup() {
         }, 1500);
       }
 
-      // Reload data after a brief delay for VPN restart
-      setTimeout(() => fetchDashboardData(), 5000);
+      // The dashboard restarts to load the restored data, which ends this session.
+      showToast('The dashboard is restarting to load the backup. Sign in again in a few seconds.', 'info');
+      setTimeout(() => window.location.reload(), 8000);
     } else {
       showToast(data.error || 'Import failed.', 'error');
     }

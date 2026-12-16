@@ -17,7 +17,14 @@ test('generated connection material includes required passwords and forwarding',
   assert.doesNotMatch(server, /\. \/etc\/ipsec\.d\/\.vpnconfig/);
   assert.match(exporter, /if \[ -r \/etc\/ipsec\.d\/\.vpnconfig \]; then \. \/etc\/ipsec\.d\/\.vpnconfig; fi/);
   assert.doesNotMatch(server, /IKEv2 client configuration password is unavailable/);
-  assert.match(server, /const p12Password = createExportPassword\(\);\n\s+fs\.writeFileSync\(p12Path, Buffer\.from\(await exportClientP12\(username, p12Password\), 'base64'\)/);
+  assert.match(server, /const p12Password = createExportPassword\(\);\n\s+const p12Base64 = await exportClientP12\(username, p12Password\);/);
+  // The certificate travels inside the installer; a loose .p12 in the ZIP invites a
+  // double-click into the Windows import wizard, which asks for its password.
+  assert.match(server, /\$p12Base64 = '\$\{p12Base64\}'/);
+  assert.match(server, /WriteAllBytes\(\$p12Path, \[System\.Convert\]::FromBase64String\(\$p12Base64\)\)/);
+  assert.doesNotMatch(server, /archive\.file\(`\$\{tmpExport\}\/\$\{username\}\.p12`/);
+  assert.match(server, /catch \{\n\s+Remove-TempCertificate/);
+  assert.match(server, /await exportClientP12\(username, ''\)/);
   assert.doesNotMatch(server, /\. \/etc\/ipsec\.d\/ikev2\.conf/);
   assert.match(server, /certutil\.exe -f -p \$p12Password -importpfx \$p12Path NoExport/);
   assert.match(server, /if \(\$LASTEXITCODE -ne 0\) \{ throw 'Windows could not import the P12 certificate\.'/);
@@ -54,7 +61,7 @@ test('connection center avoids stale assets and copies only the requested artifa
   const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
   assert.match(html, /app\.js\?v=connection-center-10/);
   assert.match(html, /style\.css\?v=connection-center-10/);
-  assert.match(server, /const requiredExtensions = type === 'windows-zip' \? \[\] : \[type\]/);
+  assert.match(server, /const requiredExtensions = \['windows-zip', 'p12'\]\.includes\(type\) \? \[\] : \[type\]/);
   assert.doesNotMatch(server, /Promise\.all\(\['p12', 'mobileconfig', 'sswan'\]/);
   assert.doesNotMatch(app, /openExtraConfigsModal/);
   assert.doesNotMatch(app, /href="\/api\/users\/\$\{user\.name\}\/download/);

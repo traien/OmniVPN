@@ -2,11 +2,21 @@
 # Deploys this working tree to an OmniVPN server over SSH and rebuilds the stack.
 #
 #   ./scripts/deploy.sh root@SERVER_IP [REMOTE_DIR]
+#   WEBUI_DOMAIN=vpn.example.com ./scripts/deploy.sh root@SERVER_IP
 #
+#   ENV_FILE=~/.omnivpn/SERVER_IP.env ./scripts/deploy.sh root@NEW_SERVER
+#
+# WEBUI_DOMAIN serves the dashboard at https://<that name> with a trusted
+# certificate; point the name's DNS A record at the server first.
 # SSH asks for the password once. REMOTE_DIR defaults to where the running
 # vpn-webui container was started from, or /opt/omnivpn for a first install.
-# The server's .env, profiles/ and all Docker volumes (certificates, keys,
-# users) are never overwritten or removed.
+#
+# After every deploy the server's .env (all its secrets, BACKUP_PASSPHRASE
+# included) is saved to ~/.omnivpn/<host>.env on this computer. Rebuilding a
+# lost server needs it: a first install offers to reuse it, or pass ENV_FILE,
+# so a backup made on the old server can be imported. ENV_FILE replaces the
+# server's .env (the previous one is kept in .deploy-backups/). Otherwise the
+# server's .env, profiles/ and Docker volumes are never overwritten or removed.
 set -euo pipefail
 
 TARGET="${1:-}"
@@ -27,6 +37,22 @@ step() { printf '\n==> %s\n' "$1"; }
 HOST="${TARGET#*@}"
 if [[ ! "$HOST" =~ ^[A-Za-z0-9.-]+$ ]]; then
   echo "Use an address like root@203.0.113.10 or root@vpn.example.com." >&2
+  exit 2
+fi
+
+SAVED_ENV_DIR="$HOME/.omnivpn"
+SAVED_ENV="$SAVED_ENV_DIR/$HOST.env"
+ENV_SOURCE="${ENV_FILE:-}"
+if [[ -n "$ENV_SOURCE" ]]; then
+  if [[ ! -r "$ENV_SOURCE" ]] || ! grep -q '^BACKUP_PASSPHRASE=.' "$ENV_SOURCE"; then
+    echo "ENV_FILE must be a readable OmniVPN .env with BACKUP_PASSPHRASE set." >&2
+    exit 2
+  fi
+fi
+
+DOMAIN="${WEBUI_DOMAIN:-}"
+if [[ -n "$DOMAIN" && ! "$DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$ ]]; then
+  echo "WEBUI_DOMAIN must be a DNS name such as vpn.example.com." >&2
   exit 2
 fi
 
@@ -72,6 +98,21 @@ git ls-files -z -co --exclude-standard \
   | COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata --null -T - -czf - \
   | "${SSH[@]}" "tar -xzf - -C '$REMOTE_DIR' --no-same-owner"
 
+if [[ -z "$ENV_SOURCE" && -r "$SAVED_ENV" ]] && ! "${SSH[@]}" "test -f '$REMOTE_DIR/.env'"; then
+  read -r -p "This server has no .env, and settings saved from an earlier deploy exist in $SAVED_ENV. Reuse them (same secrets, so old backups can be imported)? [Y/n] " answer
+  [[ "$answer" =~ ^[Nn]$ ]] || ENV_SOURCE="$SAVED_ENV"
+fi
+if [[ -n "$ENV_SOURCE" ]]; then
+  step "Installing saved settings from $ENV_SOURCE"
+  saved_ip="$(grep '^VPN_PUBLIC_IP=' "$ENV_SOURCE" | cut -d= -f2- || true)"
+  if [[ "$HOST" =~ ^[0-9.]+$ && -n "$saved_ip" && "$saved_ip" != "$HOST" ]]; then
+    echo "  Note: VPN_PUBLIC_IP in these settings is $saved_ip, not $HOST."
+    echo "  Client profiles connect to $saved_ip; point it at this server or create new profiles."
+  fi
+  "${SSH[@]}" "umask 077; cat > '$REMOTE_DIR/.env'" < "$ENV_SOURCE"
+  echo "  .env installed (the previous one, if any, is in .deploy-backups/)"
+fi
+
 step "Preparing .env (existing values are kept)"
 "${SSH[@]}" "set -e; cd '$REMOTE_DIR'
   if [ ! -f .env ]; then
@@ -97,6 +138,8 @@ step "Preparing .env (existing values are kept)"
   add REALITY_SNI www.samsung.com
   add REALITY_MIN_CLIENT_VER 1.8.0
   add CADDY_HTTPS_PORT 443
+  # Let's Encrypt refuses the old example.com placeholder; issue without a contact instead.
+  sed -i 's|^ACME_EMAIL=admin@example.com\$|ACME_EMAIL=|' .env
   # Earlier versions of this script served the dashboard only through an SSH tunnel.
   # Serve it at https://<server address> through Caddy instead.
   if grep -q '^WEBUI_DOMAIN=localhost\$' .env; then
@@ -104,6 +147,12 @@ step "Preparing .env (existing values are kept)"
            -e 's|^WEBUI_SECURE_COOKIE=.*|WEBUI_SECURE_COOKIE=true|' \
            -e 's|^WEBUI_TRUST_PROXY=.*|WEBUI_TRUST_PROXY=true|' .env
     echo '  dashboard now served at https://$HOST'
+  fi
+  if [ -n '$DOMAIN' ]; then
+    sed -i -e 's|^WEBUI_DOMAIN=.*|WEBUI_DOMAIN=$DOMAIN|' \
+           -e 's|^WEBUI_SECURE_COOKIE=.*|WEBUI_SECURE_COOKIE=true|' \
+           -e 's|^WEBUI_TRUST_PROXY=.*|WEBUI_TRUST_PROXY=true|' .env
+    echo '  dashboard domain set to $DOMAIN'
   fi
   chmod 600 .env"
 
@@ -138,6 +187,25 @@ step "Checking health"
   echo
   echo \"Dashboard health: \$status\"
   docker compose logs --tail 15 vpn-webui xray"
+
+step "Saving the server's settings on this computer"
+(
+  umask 077
+  mkdir -p "$SAVED_ENV_DIR"
+  fetched="$SAVED_ENV.new"
+  "${SSH[@]}" "cat '$REMOTE_DIR/.env'" > "$fetched"
+  if [[ -f "$SAVED_ENV" ]] && cmp -s "$fetched" "$SAVED_ENV"; then
+    rm -f "$fetched"
+    echo "  $SAVED_ENV is up to date"
+  else
+    [[ -f "$SAVED_ENV" ]] && mv "$SAVED_ENV" "$SAVED_ENV.$STAMP" && echo "  previous copy kept as $SAVED_ENV.$STAMP"
+    mv "$fetched" "$SAVED_ENV"
+    echo "  saved to $SAVED_ENV"
+  fi
+  echo "  It holds every server secret, including BACKUP_PASSPHRASE: keep it private, and"
+  echo "  keep a second copy somewhere safe (a password manager). A rebuilt server needs it"
+  echo "  to import backups."
+)
 
 step "Dashboard access"
 "${SSH[@]}" "cd '$REMOTE_DIR'

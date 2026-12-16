@@ -13,6 +13,7 @@ const { createExportPassword, exportClientP12 } = require('./ikev2-export');
 const { VPN_CONTAINER, restartContainer, runDockerExec, runFile } = require('./command');
 const { getSystemMetrics } = require('./system-metrics');
 const { copyFileContents, copyTree, createEncryptedArchive, decryptArchive, validateAndExtract } = require('./backup');
+const l2tpStore = require('./l2tp-store');
 const {
   authMiddleware,
   clearSessionCookie,
@@ -66,6 +67,45 @@ try {
 } catch (e) {
   console.error("Failed to init extra protocols:", e);
 }
+
+// -----------------------------------------------------------------------------
+// L2TP credentials survive IPsec restarts
+// -----------------------------------------------------------------------------
+const DATA_DIR = path.join(__dirname, 'data');
+const L2TP_RECONCILE_INTERVAL_MS = 30_000;
+
+async function readChapSecrets() {
+  const result = await runDockerExec(['sh', '-c', 'cat /etc/ppp/chap-secrets 2>/dev/null || true']);
+  if (!result.success) throw new Error(result.error || 'chap-secrets could not be read.');
+  return result.output;
+}
+
+// Writes back every stored L2TP client the IPsec container dropped on restart.
+async function reconcileL2tpCredentials() {
+  const entries = l2tpStore.load(DATA_DIR);
+  if (!Object.keys(entries).length) return 0;
+  const missing = l2tpStore.missingEntries(entries, await readChapSecrets());
+  if (!missing.length) return 0;
+  const result = await runDockerExec(['sh', '-c', l2tpStore.CHAP_SYNC_SCRIPT, 'omnivpn-l2tp-sync', ...missing.flat()]);
+  if (!result.success) throw new Error(result.error || 'chap-secrets could not be updated.');
+  console.log(`[L2TP] Restored ${missing.length} client login(s) in chap-secrets.`);
+  return missing.length;
+}
+
+async function startL2tpReconciler() {
+  try {
+    // Installs from before the store existed keep their passwords only in chap-secrets.
+    const added = l2tpStore.mergeFromChapSecrets(DATA_DIR, await readChapSecrets());
+    if (added.length) console.log(`[L2TP] Stored ${added.length} existing client login(s).`);
+  } catch (err) {
+    console.error('[L2TP] Could not read existing logins:', err.message);
+  }
+  const tick = () => reconcileL2tpCredentials().catch((err) => console.error('[L2TP] Reconcile failed:', err.message));
+  tick();
+  setInterval(tick, L2TP_RECONCILE_INTERVAL_MS).unref();
+}
+
+if (require.main === module) setTimeout(startL2tpReconciler, 5_000).unref();
 
 function formatBytes(bytes) {
   if (!bytes || bytes === 0) return '0 B';
@@ -626,12 +666,14 @@ app.post('/api/users', authMiddleware, async (req, res) => {
       await removeIkev2Client(username).catch((e) => console.error('[Users] Rollback failed:', e.message));
       throw new Error(`L2TP credential creation failed: ${pppRes.error}`);
     }
+    l2tpStore.setPassword(DATA_DIR, username, vpnPass);
 
     // 3. Add WireGuard and Shadowsocks
     let extraProtos = null;
     try {
       extraProtos = protocols.addUserProtocols(username);
     } catch (e) {
+      l2tpStore.removePassword(DATA_DIR, username);
       await runDockerExec(['sh', '-c', 'tmp="$(mktemp)"; awk -v user="$1" \'$1 != "\\\"" user "\\\"" { print }\' /etc/ppp/chap-secrets > "$tmp"; cat "$tmp" > /etc/ppp/chap-secrets; rm -f "$tmp"', 'omnivpn-rollback', username]);
       await removeIkev2Client(username).catch((rollbackError) => console.error('[Users] Rollback failed:', rollbackError.message));
       throw e;
@@ -672,13 +714,19 @@ app.delete('/api/users/:username', authMiddleware, async (req, res) => {
     // 1. Revoke the certificate so it cannot connect, then remove its database record and files.
     await removeIkev2Client(username);
 
-    // 2. Remove L2TP credentials
+    // 2. Remove L2TP credentials. Forget the stored password first, so the
+    // reconciler cannot write the line back while it is being removed.
+    const storedL2tp = l2tpStore.load(DATA_DIR)[username];
+    l2tpStore.removePassword(DATA_DIR, username);
     const removePpp = await runDockerExec([
       'sh', '-c',
       'tmp="$(mktemp)"; awk -v user="$1" \'$1 != "\\\"" user "\\\"" { print }\' /etc/ppp/chap-secrets 2>/dev/null > "$tmp" || true; cat "$tmp" > /etc/ppp/chap-secrets; chmod 600 /etc/ppp/chap-secrets; rm -f "$tmp"',
       'omnivpn-delete', username
     ]);
-    if (!removePpp.success) throw new Error(removePpp.error);
+    if (!removePpp.success) {
+      if (storedL2tp) l2tpStore.setPassword(DATA_DIR, username, storedL2tp);
+      throw new Error(removePpp.error);
+    }
 
     // 3. Remove WG/SS credentials. A failure must not be reported as a completed delete,
     // because the WireGuard peer and Shadowsocks password would keep working.
@@ -716,14 +764,16 @@ app.get('/api/users/:username/download/:type', authMiddleware, async (req, res) 
 
   const tmpExport = fs.mkdtempSync('/tmp/omnivpn-export-');
   try {
-    const requiredExtensions = type === 'windows-zip' ? [] : [type];
+    const requiredExtensions = ['windows-zip', 'p12'].includes(type) ? [] : [type];
     await Promise.all(requiredExtensions.map((extension) =>
       runFile('docker', ['cp', '-L', `${VPN_CONTAINER}:/etc/ipsec.d/${username}.${extension}`, tmpExport], { timeout: 30_000 })
     ));
 
     if (type === 'p12') {
+      // Passwordless, so importing it never asks for a password the user cannot know.
       const filePath = `${tmpExport}/${username}.p12`;
-      if (!fs.existsSync(filePath)) throw new Error('File not found');
+      fs.writeFileSync(filePath, Buffer.from(await exportClientP12(username, ''), 'base64'), { mode: 0o600 });
+      res.setHeader('Cache-Control', 'no-store');
       return res.download(filePath, `${username}.p12`, () => fs.rmSync(tmpExport, { recursive: true, force: true }));
     }
 
@@ -754,11 +804,13 @@ app.get('/api/users/:username/download/:type', authMiddleware, async (req, res) 
     }
 
     if (type === 'windows-zip') {
-      // The ZIP carries its own freshly exported certificate and password, so it works
-      // whether or not VPN_PROTECT_CONFIG is enabled and never asks the user for one.
-      const p12Path = `${tmpExport}/${username}.p12`;
+      // The installer carries its own freshly exported certificate and password, so it
+      // works whether or not VPN_PROTECT_CONFIG is enabled and never asks for one. The
+      // certificate is embedded in the script rather than shipped as a .p12 file:
+      // double-clicking a loose .p12 opens the Windows import wizard, which asks for
+      // the password and does not create the VPN profile anyway.
       const p12Password = createExportPassword();
-      fs.writeFileSync(p12Path, Buffer.from(await exportClientP12(username, p12Password), 'base64'), { mode: 0o600 });
+      const p12Base64 = await exportClientP12(username, p12Password);
 
       const psPassword = p12Password.replace(/'/g, "''");
       const profileName = username;
@@ -782,7 +834,8 @@ exit /b %errorlevel%
       const psContent = `$ErrorActionPreference = 'Stop'
 $profileName = '${profileName}'
 $serverAddress = '${SERVER_IP}'
-$p12Path = Join-Path $PSScriptRoot '${username}.p12'
+$p12Base64 = '${p12Base64}'
+$p12Path = Join-Path ([System.IO.Path]::GetTempPath()) ("omnivpn-" + [guid]::NewGuid().ToString('N') + '.p12')
 $p12Password = '${psPassword}'
 $caName = 'IKEv2 VPN CA'
 
@@ -790,10 +843,12 @@ function Write-Step([string] $Message) {
   Write-Host "\`n==> $Message" -ForegroundColor Cyan
 }
 
+function Remove-TempCertificate {
+  if (Test-Path -LiteralPath $p12Path) { Remove-Item -LiteralPath $p12Path -Force -ErrorAction SilentlyContinue }
+}
+
 try {
-  if (-not (Test-Path -LiteralPath $p12Path)) {
-    throw "Certificate file not found: $p12Path"
-  }
+  [System.IO.File]::WriteAllBytes($p12Path, [System.Convert]::FromBase64String($p12Base64))
 
   Write-Step 'Removing older OmniVPN profiles and certificates'
   Get-VpnConnection -ErrorAction SilentlyContinue |
@@ -849,6 +904,8 @@ try {
     try { $rootStore.Add($rootCertificate) } finally { $rootStore.Close() }
   }
 
+  Remove-TempCertificate
+
   $trustedRoots = @(Get-ChildItem Cert:\\LocalMachine\\Root |
     Where-Object { $_.Subject -like "*CN=$caName*" })
   if ($trustedRoots.Count -ne 1) { throw 'Windows did not install exactly one trusted OmniVPN root certificate.' }
@@ -864,6 +921,7 @@ try {
   Read-Host 'Press Enter to close'
   exit 0
 } catch {
+  Remove-TempCertificate
   Write-Host "\`nINSTALLATION FAILED: $($_.Exception.Message)" -ForegroundColor Red
   Write-Host 'No working VPN profile was created. Correct the error and run the installer again.' -ForegroundColor Yellow
   Read-Host 'Press Enter to close'
@@ -904,7 +962,6 @@ error window open and use its exact message for troubleshooting.
       archive.pipe(res);
       archive.file(`${tmpExport}/install_windows_ikev2.bat`, { name: 'install_windows_ikev2.bat' });
       archive.file(`${tmpExport}/install_windows_ikev2.ps1`, { name: 'install_windows_ikev2.ps1' });
-      archive.file(`${tmpExport}/${username}.p12`, { name: `${username}.p12` });
       archive.file(`${tmpExport}/README.txt`, { name: 'README.txt' });
       archive.finalize();
       return;
@@ -953,6 +1010,10 @@ app.get('/api/backup/export', authMiddleware, async (req, res) => {
     const jsonDb = path.join(__dirname, 'data', 'users.json');
     if (fs.existsSync(jsonDb)) {
       copyFileContents(jsonDb, path.join(tmpDir, 'data', 'users.json'));
+    }
+    const l2tpDb = path.join(__dirname, 'data', 'l2tp.json');
+    if (fs.existsSync(l2tpDb)) {
+      copyFileContents(l2tpDb, path.join(tmpDir, 'data', 'l2tp.json'));
     }
 
     // 4. Copy vpn.env from the running environment (reconstruct from env vars)
@@ -1059,6 +1120,13 @@ app.post('/api/backup/import', authMiddleware, upload.single('backup'), async (r
       restored.push('Activity logs & Users JSON');
     }
 
+    // Older backups hold L2TP passwords only in chap-secrets, which the IPsec
+    // container overwrites when it restarts below. Keep them in the store.
+    const backupChap = path.join(pppDir, 'chap-secrets');
+    if (fs.existsSync(backupChap)) {
+      l2tpStore.mergeFromChapSecrets(DATA_DIR, fs.readFileSync(backupChap, 'utf8'));
+    }
+
     // 4. Log the vpn.env info (user should update their host vpn.env manually)
     const envBackup = path.join(extractDir, 'vpn.env');
     let envNote = '';
@@ -1080,7 +1148,13 @@ app.post('/api/backup/import', authMiddleware, upload.single('backup'), async (r
     fs.rmSync(tarPath, { force: true });
     if (fs.existsSync(uploadedPath)) fs.rmSync(uploadedPath, { force: true });
 
-    res.json({ success: true, restored });
+    // The dashboard caches settings in memory and holds the SQLite file open, so it
+    // restarts to load the restored data (Compose restarts it). Sessions are lost.
+    res.on('finish', () => {
+      console.log('[Backup] Restore complete; restarting the dashboard to load it.');
+      setTimeout(() => process.exit(0), 500);
+    });
+    res.json({ success: true, restored, dashboardRestarting: true });
   } catch (err) {
     if (fs.existsSync(extractDir)) fs.rmSync(extractDir, { recursive: true, force: true });
     fs.rmSync(tarPath, { force: true });
