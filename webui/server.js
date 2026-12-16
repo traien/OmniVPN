@@ -764,14 +764,16 @@ app.get('/api/users/:username/download/:type', authMiddleware, async (req, res) 
 
   const tmpExport = fs.mkdtempSync('/tmp/omnivpn-export-');
   try {
-    const requiredExtensions = type === 'windows-zip' ? [] : [type];
+    const requiredExtensions = ['windows-zip', 'p12'].includes(type) ? [] : [type];
     await Promise.all(requiredExtensions.map((extension) =>
       runFile('docker', ['cp', '-L', `${VPN_CONTAINER}:/etc/ipsec.d/${username}.${extension}`, tmpExport], { timeout: 30_000 })
     ));
 
     if (type === 'p12') {
+      // Passwordless, so importing it never asks for a password the user cannot know.
       const filePath = `${tmpExport}/${username}.p12`;
-      if (!fs.existsSync(filePath)) throw new Error('File not found');
+      fs.writeFileSync(filePath, Buffer.from(await exportClientP12(username, ''), 'base64'), { mode: 0o600 });
+      res.setHeader('Cache-Control', 'no-store');
       return res.download(filePath, `${username}.p12`, () => fs.rmSync(tmpExport, { recursive: true, force: true }));
     }
 
@@ -802,11 +804,13 @@ app.get('/api/users/:username/download/:type', authMiddleware, async (req, res) 
     }
 
     if (type === 'windows-zip') {
-      // The ZIP carries its own freshly exported certificate and password, so it works
-      // whether or not VPN_PROTECT_CONFIG is enabled and never asks the user for one.
-      const p12Path = `${tmpExport}/${username}.p12`;
+      // The installer carries its own freshly exported certificate and password, so it
+      // works whether or not VPN_PROTECT_CONFIG is enabled and never asks for one. The
+      // certificate is embedded in the script rather than shipped as a .p12 file:
+      // double-clicking a loose .p12 opens the Windows import wizard, which asks for
+      // the password and does not create the VPN profile anyway.
       const p12Password = createExportPassword();
-      fs.writeFileSync(p12Path, Buffer.from(await exportClientP12(username, p12Password), 'base64'), { mode: 0o600 });
+      const p12Base64 = await exportClientP12(username, p12Password);
 
       const psPassword = p12Password.replace(/'/g, "''");
       const profileName = username;
@@ -830,7 +834,8 @@ exit /b %errorlevel%
       const psContent = `$ErrorActionPreference = 'Stop'
 $profileName = '${profileName}'
 $serverAddress = '${SERVER_IP}'
-$p12Path = Join-Path $PSScriptRoot '${username}.p12'
+$p12Base64 = '${p12Base64}'
+$p12Path = Join-Path ([System.IO.Path]::GetTempPath()) ("omnivpn-" + [guid]::NewGuid().ToString('N') + '.p12')
 $p12Password = '${psPassword}'
 $caName = 'IKEv2 VPN CA'
 
@@ -838,10 +843,12 @@ function Write-Step([string] $Message) {
   Write-Host "\`n==> $Message" -ForegroundColor Cyan
 }
 
+function Remove-TempCertificate {
+  if (Test-Path -LiteralPath $p12Path) { Remove-Item -LiteralPath $p12Path -Force -ErrorAction SilentlyContinue }
+}
+
 try {
-  if (-not (Test-Path -LiteralPath $p12Path)) {
-    throw "Certificate file not found: $p12Path"
-  }
+  [System.IO.File]::WriteAllBytes($p12Path, [System.Convert]::FromBase64String($p12Base64))
 
   Write-Step 'Removing older OmniVPN profiles and certificates'
   Get-VpnConnection -ErrorAction SilentlyContinue |
@@ -897,6 +904,8 @@ try {
     try { $rootStore.Add($rootCertificate) } finally { $rootStore.Close() }
   }
 
+  Remove-TempCertificate
+
   $trustedRoots = @(Get-ChildItem Cert:\\LocalMachine\\Root |
     Where-Object { $_.Subject -like "*CN=$caName*" })
   if ($trustedRoots.Count -ne 1) { throw 'Windows did not install exactly one trusted OmniVPN root certificate.' }
@@ -912,6 +921,7 @@ try {
   Read-Host 'Press Enter to close'
   exit 0
 } catch {
+  Remove-TempCertificate
   Write-Host "\`nINSTALLATION FAILED: $($_.Exception.Message)" -ForegroundColor Red
   Write-Host 'No working VPN profile was created. Correct the error and run the installer again.' -ForegroundColor Yellow
   Read-Host 'Press Enter to close'
@@ -952,7 +962,6 @@ error window open and use its exact message for troubleshooting.
       archive.pipe(res);
       archive.file(`${tmpExport}/install_windows_ikev2.bat`, { name: 'install_windows_ikev2.bat' });
       archive.file(`${tmpExport}/install_windows_ikev2.ps1`, { name: 'install_windows_ikev2.ps1' });
-      archive.file(`${tmpExport}/${username}.p12`, { name: `${username}.p12` });
       archive.file(`${tmpExport}/README.txt`, { name: 'README.txt' });
       archive.finalize();
       return;

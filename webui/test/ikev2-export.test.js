@@ -48,6 +48,20 @@ for (const [mode, configPassword] of [['unprotected', ''], ['protected', 'Shared
   });
 }
 
+test('manual certificate exports without a password', { skip: !hasOpenssl }, () => {
+  const { dir, run } = fixture('Shared-Config-Pass1');
+  try {
+    const result = run('alice', '');
+    assert.equal(result.status, 0, result.stderr);
+    fs.writeFileSync(path.join(dir, 'out.p12'), Buffer.from(result.stdout, 'base64'));
+    const info = spawnSync('openssl', ['pkcs12', '-in', 'out.p12', '-passin', 'pass:', '-info', '-noout'], { cwd: dir, encoding: 'utf8' });
+    assert.equal(info.status, 0, info.stderr);
+    assert.match(info.stderr + info.stdout, /pbeWithSHA1And3-KeyTripleDES-CBC/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('certificate export fails clearly for unknown clients', { skip: !hasOpenssl }, () => {
   const { dir, run } = fixture('');
   try {
