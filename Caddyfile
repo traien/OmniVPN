@@ -1,5 +1,7 @@
 {
-  email {$ACME_EMAIL:admin@example.com}
+  # "email <ACME_EMAIL>" when ACME_EMAIL is set (docker-compose.yml builds it),
+  # otherwise nothing: certificates are issued without a contact address.
+  {$CADDY_EMAIL_OPTION}
   # Browsers send no SNI when the dashboard is opened by IP address; this lets
   # Caddy still pick the certificate for WEBUI_DOMAIN when it is an IP.
   default_sni {$WEBUI_DOMAIN:localhost}

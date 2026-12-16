@@ -39,7 +39,7 @@ Where VPN protocols themselves are detected and blocked, use VLESS + REALITY. Xr
 
 Open the dashboard locally or through your chosen reverse proxy. Use `docker compose logs -f vpn-webui` for startup diagnostics.
 
-To reach the dashboard by the server's IP address, set `WEBUI_DOMAIN` to that IP, with `WEBUI_SECURE_COOKIE=true` and `WEBUI_TRUST_PROXY=true`, and open `https://<server IP>`. Caddy cannot get a public certificate for an IP address, so it issues its own: the browser warns once, and you accept it to continue. A DNS name in `WEBUI_DOMAIN` gets a trusted certificate instead. Avoid `WEBUI_BIND_ADDRESS=0.0.0.0`: it exposes the dashboard over plain HTTP, password included.
+To reach the dashboard by the server's IP address, set `WEBUI_DOMAIN` to that IP, with `WEBUI_SECURE_COOKIE=true` and `WEBUI_TRUST_PROXY=true`, and open `https://<server IP>`. Caddy cannot get a public certificate for an IP address, so it issues its own: the browser warns once, and you accept it to continue. A DNS name in `WEBUI_DOMAIN` whose A record points at the server gets a trusted Let's Encrypt certificate instead; TCP port `80` must be reachable for it. `ACME_EMAIL` is optional: leave it empty or set a real address, because Let's Encrypt refuses `example.com` addresses. Avoid `WEBUI_BIND_ADDRESS=0.0.0.0`: it exposes the dashboard over plain HTTP, password included.
 
 All stack services use fixed addresses on `vpn-net`: IPsec `.2`, WebUI/DNS `.3`, WireGuard `.4`, Xray `.5`, and Caddy `.6` within `172.20.0.0/16`. Keep these addresses unique. A dynamically addressed container can otherwise take the IPsec address during reboot and prevent VPN startup with `Address already in use`.
 
@@ -53,7 +53,13 @@ From a checkout on your computer:
 ./scripts/deploy.sh root@SERVER_IP
 ```
 
-SSH asks for the password once. On a fresh server the script offers to install Docker with Docker's official installer and creates `.env` with new random secrets, then prints the dashboard password once. On an existing server it backs up the server's `docker-compose.yml`, `Caddyfile` and `.env` to `.deploy-backups/`, uploads the tracked code, adds any new `.env` settings with defaults, opens the dashboard, WireGuard and REALITY ports when `ufw` is active, rebuilds with `docker compose up -d --build`, and prints service health. It never touches `.env` values you set (except `WEBUI_DOMAIN=localhost`, which earlier versions of the script wrote: it becomes the server address, with secure cookies and proxy trust on, so the dashboard opens at `https://<server address>`), `profiles/`, or Docker volumes. Open TCP `80` and `443` in your provider's firewall if it has one. Download client profiles again afterwards.
+To serve the dashboard at your own domain, point the domain's DNS A record at the server, then deploy with it:
+
+```bash
+WEBUI_DOMAIN=vpn.example.com ./scripts/deploy.sh root@SERVER_IP
+```
+
+SSH asks for the password once. On a fresh server the script offers to install Docker with Docker's official installer and creates `.env` with new random secrets, then prints the dashboard password once. On an existing server it backs up the server's `docker-compose.yml`, `Caddyfile` and `.env` to `.deploy-backups/`, uploads the tracked code, adds any new `.env` settings with defaults, opens the dashboard, WireGuard and REALITY ports when `ufw` is active, rebuilds with `docker compose up -d --build`, and prints service health. It never touches `.env` values you set, with three exceptions: `WEBUI_DOMAIN` when you pass one; `WEBUI_DOMAIN=localhost`, which earlier versions of the script wrote and which becomes the server address so the dashboard opens at `https://<server address>` (both also turn on secure cookies and proxy trust); and the `ACME_EMAIL=admin@example.com` placeholder, which is emptied. It never touches `profiles/` or Docker volumes. Open TCP `80` and `443` in your provider's firewall if it has one. Download client profiles again afterwards.
 
 ## Privacy controls
 

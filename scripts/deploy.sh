@@ -2,7 +2,10 @@
 # Deploys this working tree to an OmniVPN server over SSH and rebuilds the stack.
 #
 #   ./scripts/deploy.sh root@SERVER_IP [REMOTE_DIR]
+#   WEBUI_DOMAIN=vpn.example.com ./scripts/deploy.sh root@SERVER_IP
 #
+# WEBUI_DOMAIN serves the dashboard at https://<that name> with a trusted
+# certificate; point the name's DNS A record at the server first.
 # SSH asks for the password once. REMOTE_DIR defaults to where the running
 # vpn-webui container was started from, or /opt/omnivpn for a first install.
 # The server's .env, profiles/ and all Docker volumes (certificates, keys,
@@ -27,6 +30,12 @@ step() { printf '\n==> %s\n' "$1"; }
 HOST="${TARGET#*@}"
 if [[ ! "$HOST" =~ ^[A-Za-z0-9.-]+$ ]]; then
   echo "Use an address like root@203.0.113.10 or root@vpn.example.com." >&2
+  exit 2
+fi
+
+DOMAIN="${WEBUI_DOMAIN:-}"
+if [[ -n "$DOMAIN" && ! "$DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$ ]]; then
+  echo "WEBUI_DOMAIN must be a DNS name such as vpn.example.com." >&2
   exit 2
 fi
 
@@ -97,6 +106,8 @@ step "Preparing .env (existing values are kept)"
   add REALITY_SNI www.samsung.com
   add REALITY_MIN_CLIENT_VER 1.8.0
   add CADDY_HTTPS_PORT 443
+  # Let's Encrypt refuses the old example.com placeholder; issue without a contact instead.
+  sed -i 's|^ACME_EMAIL=admin@example.com\$|ACME_EMAIL=|' .env
   # Earlier versions of this script served the dashboard only through an SSH tunnel.
   # Serve it at https://<server address> through Caddy instead.
   if grep -q '^WEBUI_DOMAIN=localhost\$' .env; then
@@ -104,6 +115,12 @@ step "Preparing .env (existing values are kept)"
            -e 's|^WEBUI_SECURE_COOKIE=.*|WEBUI_SECURE_COOKIE=true|' \
            -e 's|^WEBUI_TRUST_PROXY=.*|WEBUI_TRUST_PROXY=true|' .env
     echo '  dashboard now served at https://$HOST'
+  fi
+  if [ -n '$DOMAIN' ]; then
+    sed -i -e 's|^WEBUI_DOMAIN=.*|WEBUI_DOMAIN=$DOMAIN|' \
+           -e 's|^WEBUI_SECURE_COOKIE=.*|WEBUI_SECURE_COOKIE=true|' \
+           -e 's|^WEBUI_TRUST_PROXY=.*|WEBUI_TRUST_PROXY=true|' .env
+    echo '  dashboard domain set to $DOMAIN'
   fi
   chmod 600 .env"
 

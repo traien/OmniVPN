@@ -76,7 +76,7 @@ services:
     restart: unless-stopped
     environment:
       WEBUI_DOMAIN: ${WEBUI_DOMAIN:-localhost}
-      ACME_EMAIL: ${ACME_EMAIL:-admin@example.com}
+      CADDY_EMAIL_OPTION: ${ACME_EMAIL:+email ${ACME_EMAIL}}
     ports:
       - "80:80"
       - "${CADDY_HTTPS_PORT:-443}:443"
