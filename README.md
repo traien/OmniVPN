@@ -89,6 +89,18 @@ The CI workflow runs these checks before publishing `ghcr.io/traien/omnivpn-webu
 
 Exports use the `.ovpnbackup` format and are encrypted with `BACKUP_PASSPHRASE`. Restore validates authentication, allowed paths, entry types, file count, and expanded size before touching active configuration. Store the passphrase separately from the backup.
 
+A backup holds every client: the IKEv2 CA and client certificates, WireGuard server and client keys, the Xray (REALITY and Shadowsocks) keys, per-client L2TP passwords and ad-block settings. Import restores them, restarts the VPN services and then the dashboard, so sign in again afterwards.
+
+To rebuild a lost server so every existing profile keeps working:
+
+1. Use the same public IP (or move the DNS name the profiles use) and the same ports.
+2. Deploy with the old server's `.env`, so `BACKUP_PASSPHRASE` and the IPsec PSK match. `scripts/deploy.sh` saves it to `~/.omnivpn/<host>.env` after every deploy and offers to reuse it on a first install; or pass it with `ENV_FILE=path/to/old.env`.
+3. Import the latest `.ovpnbackup` in the dashboard.
+
+Without the old `BACKUP_PASSPHRASE` a backup cannot be decrypted, so keep a copy of `.env` off the server.
+
+The IPsec container rewrites `/etc/ppp/chap-secrets` on every start. The dashboard keeps per-client L2TP passwords in `data/l2tp.json` and writes any missing ones back within 30 seconds.
+
 ## Security
 
 Generated client profiles and private-key formats are ignored by Git. Never commit `.env`, `profiles/`, certificates, runtime databases, or backup archives. Review [SECURITY.md](SECURITY.md) before operating an internet-facing deployment.

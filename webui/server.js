@@ -13,6 +13,7 @@ const { createExportPassword, exportClientP12 } = require('./ikev2-export');
 const { VPN_CONTAINER, restartContainer, runDockerExec, runFile } = require('./command');
 const { getSystemMetrics } = require('./system-metrics');
 const { copyFileContents, copyTree, createEncryptedArchive, decryptArchive, validateAndExtract } = require('./backup');
+const l2tpStore = require('./l2tp-store');
 const {
   authMiddleware,
   clearSessionCookie,
@@ -66,6 +67,45 @@ try {
 } catch (e) {
   console.error("Failed to init extra protocols:", e);
 }
+
+// -----------------------------------------------------------------------------
+// L2TP credentials survive IPsec restarts
+// -----------------------------------------------------------------------------
+const DATA_DIR = path.join(__dirname, 'data');
+const L2TP_RECONCILE_INTERVAL_MS = 30_000;
+
+async function readChapSecrets() {
+  const result = await runDockerExec(['sh', '-c', 'cat /etc/ppp/chap-secrets 2>/dev/null || true']);
+  if (!result.success) throw new Error(result.error || 'chap-secrets could not be read.');
+  return result.output;
+}
+
+// Writes back every stored L2TP client the IPsec container dropped on restart.
+async function reconcileL2tpCredentials() {
+  const entries = l2tpStore.load(DATA_DIR);
+  if (!Object.keys(entries).length) return 0;
+  const missing = l2tpStore.missingEntries(entries, await readChapSecrets());
+  if (!missing.length) return 0;
+  const result = await runDockerExec(['sh', '-c', l2tpStore.CHAP_SYNC_SCRIPT, 'omnivpn-l2tp-sync', ...missing.flat()]);
+  if (!result.success) throw new Error(result.error || 'chap-secrets could not be updated.');
+  console.log(`[L2TP] Restored ${missing.length} client login(s) in chap-secrets.`);
+  return missing.length;
+}
+
+async function startL2tpReconciler() {
+  try {
+    // Installs from before the store existed keep their passwords only in chap-secrets.
+    const added = l2tpStore.mergeFromChapSecrets(DATA_DIR, await readChapSecrets());
+    if (added.length) console.log(`[L2TP] Stored ${added.length} existing client login(s).`);
+  } catch (err) {
+    console.error('[L2TP] Could not read existing logins:', err.message);
+  }
+  const tick = () => reconcileL2tpCredentials().catch((err) => console.error('[L2TP] Reconcile failed:', err.message));
+  tick();
+  setInterval(tick, L2TP_RECONCILE_INTERVAL_MS).unref();
+}
+
+if (require.main === module) setTimeout(startL2tpReconciler, 5_000).unref();
 
 function formatBytes(bytes) {
   if (!bytes || bytes === 0) return '0 B';
@@ -626,12 +666,14 @@ app.post('/api/users', authMiddleware, async (req, res) => {
       await removeIkev2Client(username).catch((e) => console.error('[Users] Rollback failed:', e.message));
       throw new Error(`L2TP credential creation failed: ${pppRes.error}`);
     }
+    l2tpStore.setPassword(DATA_DIR, username, vpnPass);
 
     // 3. Add WireGuard and Shadowsocks
     let extraProtos = null;
     try {
       extraProtos = protocols.addUserProtocols(username);
     } catch (e) {
+      l2tpStore.removePassword(DATA_DIR, username);
       await runDockerExec(['sh', '-c', 'tmp="$(mktemp)"; awk -v user="$1" \'$1 != "\\\"" user "\\\"" { print }\' /etc/ppp/chap-secrets > "$tmp"; cat "$tmp" > /etc/ppp/chap-secrets; rm -f "$tmp"', 'omnivpn-rollback', username]);
       await removeIkev2Client(username).catch((rollbackError) => console.error('[Users] Rollback failed:', rollbackError.message));
       throw e;
@@ -672,13 +714,19 @@ app.delete('/api/users/:username', authMiddleware, async (req, res) => {
     // 1. Revoke the certificate so it cannot connect, then remove its database record and files.
     await removeIkev2Client(username);
 
-    // 2. Remove L2TP credentials
+    // 2. Remove L2TP credentials. Forget the stored password first, so the
+    // reconciler cannot write the line back while it is being removed.
+    const storedL2tp = l2tpStore.load(DATA_DIR)[username];
+    l2tpStore.removePassword(DATA_DIR, username);
     const removePpp = await runDockerExec([
       'sh', '-c',
       'tmp="$(mktemp)"; awk -v user="$1" \'$1 != "\\\"" user "\\\"" { print }\' /etc/ppp/chap-secrets 2>/dev/null > "$tmp" || true; cat "$tmp" > /etc/ppp/chap-secrets; chmod 600 /etc/ppp/chap-secrets; rm -f "$tmp"',
       'omnivpn-delete', username
     ]);
-    if (!removePpp.success) throw new Error(removePpp.error);
+    if (!removePpp.success) {
+      if (storedL2tp) l2tpStore.setPassword(DATA_DIR, username, storedL2tp);
+      throw new Error(removePpp.error);
+    }
 
     // 3. Remove WG/SS credentials. A failure must not be reported as a completed delete,
     // because the WireGuard peer and Shadowsocks password would keep working.
@@ -954,6 +1002,10 @@ app.get('/api/backup/export', authMiddleware, async (req, res) => {
     if (fs.existsSync(jsonDb)) {
       copyFileContents(jsonDb, path.join(tmpDir, 'data', 'users.json'));
     }
+    const l2tpDb = path.join(__dirname, 'data', 'l2tp.json');
+    if (fs.existsSync(l2tpDb)) {
+      copyFileContents(l2tpDb, path.join(tmpDir, 'data', 'l2tp.json'));
+    }
 
     // 4. Copy vpn.env from the running environment (reconstruct from env vars)
     const envContent = [
@@ -1059,6 +1111,13 @@ app.post('/api/backup/import', authMiddleware, upload.single('backup'), async (r
       restored.push('Activity logs & Users JSON');
     }
 
+    // Older backups hold L2TP passwords only in chap-secrets, which the IPsec
+    // container overwrites when it restarts below. Keep them in the store.
+    const backupChap = path.join(pppDir, 'chap-secrets');
+    if (fs.existsSync(backupChap)) {
+      l2tpStore.mergeFromChapSecrets(DATA_DIR, fs.readFileSync(backupChap, 'utf8'));
+    }
+
     // 4. Log the vpn.env info (user should update their host vpn.env manually)
     const envBackup = path.join(extractDir, 'vpn.env');
     let envNote = '';
@@ -1080,7 +1139,13 @@ app.post('/api/backup/import', authMiddleware, upload.single('backup'), async (r
     fs.rmSync(tarPath, { force: true });
     if (fs.existsSync(uploadedPath)) fs.rmSync(uploadedPath, { force: true });
 
-    res.json({ success: true, restored });
+    // The dashboard caches settings in memory and holds the SQLite file open, so it
+    // restarts to load the restored data (Compose restarts it). Sessions are lost.
+    res.on('finish', () => {
+      console.log('[Backup] Restore complete; restarting the dashboard to load it.');
+      setTimeout(() => process.exit(0), 500);
+    });
+    res.json({ success: true, restored, dashboardRestarting: true });
   } catch (err) {
     if (fs.existsSync(extractDir)) fs.rmSync(extractDir, { recursive: true, force: true });
     fs.rmSync(tarPath, { force: true });
